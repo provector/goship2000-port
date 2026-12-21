@@ -4,7 +4,7 @@
 
 **Gunship 2000 (MS-DOS, 1991) port for modern desktop platforms**
 
-**Version:** 1.RC1-W5.7 · **Platforms:** Windows x64, Linux x64 and Linux ARM64 (macOS-Experimental)
+**Version:** 1.RC1-W8.7 · **Platforms:** Windows x64, Linux x64 and Linux ARM64 (macOS-Experimental)
 
 **Validated On:** Windows x64 (10 and 11), Raspbian Worm (Raspberry Pi5), and Linux x64 (Ubuntu 26.04 LTS)
 
@@ -146,9 +146,13 @@ Bug Fixes:
 
 ## Main Features
 
-- Support for **higher resolutions** in simulation mode (640x480/800x600/1024x768/1280x1024)
-- Support for target **60 Fps**  in sim. (in your face gta VI).
-- **Floating Point Rendering** Engine backend (No more psx style "wobble" for the 3d models)
+- Support for **higher resolutions** in simulation mode Software=(640x480/800x600/1024x768/1280x1024), OpenGL= Up to 4k (4:3 ratio).
+- Support for target **60 Fps**  in sim Software. Up to **240fps** in OpenGL mode (in your face gta VI).
+- Full **OpenGL** 3d rendering support with **Enhanced Weather Effects** and simple pattern **texturing** (Goodbye checkerboards!).
+- Full map rendering support in both Software and OpenGL mode.
+- In sim **Saves** with career progression.
+- Amiga AGA soundset support (requires Gunship 2000 Amiga AGA LHA or ADF files)
+- **Floating Point Rendering** Software Engine backend (No more psx style "wobble" for the 3d models)
 - **Full HOTAS** and Controller **support** with remappable axis and keys.
 - QOL Addition: In-sim graphics options menu for the above settings. Press `[ALT]+[O]` to open. `ENTER` apply, `Esc` to cancel.
 - QOL Addition: ***Relative Height Collective mode*** - Use it with you XBOX/PS controller to smoothly change collective height in **Easy Flight Mode**
@@ -156,7 +160,7 @@ Bug Fixes:
 - QOL Addition: `[Alt]+[←]/[Alt]+[→]` Proper 'yaw' rotation on keyboard (no joystick needed)
 - Saves and Replays maintained in Documents or Home directories by default. 
 - Automatic Steam Game Installation detection. No setup needed. 
-- BUG Fixes: PHIL scenario map texture fix, Wingmen statistics were not always accounted for during missle defense roll (fixed)
+- BUG Fixes: PHIL scenario map texture fix, Wingmen statistics were not always accounted for during missle defense roll (fixed), Infantry F8 camera view fixed.
 - Fully **portable** *Mission Replays* and *Editor Missions*.
 - Full Legacy Vanilla graphics support (320x200, 10fps, integer rendering engine) and copy protection support (Set in Setup)
 
@@ -236,9 +240,9 @@ Configure the initial display here. **Load Modern Defaults** is a good starting 
 
 These presets change only the three settings shown above. Fresh configurations use Modern.
 
-### In flight: Alt+O
+### In flight Graphical Settings
 
-Press **Alt+O** during live flight to pause and preview display changes. Use **Up/Down** to select a row and **Left/Right** to change it. **Enter** saves; **Escape** restores the settings and window size from when the menu opened.
+Press **`Alt+O`** during live flight to pause and preview display changes. Use **Up/Down** to select a row and **Left/Right** to change it. **Enter** saves; **Escape** restores the settings and window size from when the menu opened. **`Ctrl+O`** Opens **Advanced Graphic Settings** and **`Ctrl+Alt+Shit+O`** opens **Effects settings** menu.
 
 ![In-flight graphics options with a live background preview](docs/screenshots/GraphicOptions.png)
 
