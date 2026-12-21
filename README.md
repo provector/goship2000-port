@@ -64,27 +64,20 @@
 
 **Bug Fixes**
 
-- Fixed mountain peaks and terrain edges disappearing when banking with improved visibility enabled.
-- Fixed groups of trees shifting position when rotating the mast camera.
-- Fixed remaining ground checkerboard artefacts on European fields, mountain slopes in EUR and PER scenarios and inside canyons.
-- Fixed several OpenGL rendering issues involving helicopter windows, infantry and landed helicopters.
+- Fixed mountain peaks and terrain edges disappearing when banking with improved visibility enabled (Vanilla issue).
+- Fixed groups of trees shifting position when rotating the mast camera. (Vanilla issue)
 - Fixed squadmates spawning inside hangars in certain missions.
 - Restored missing Armorer's Report in Campaign Intelligence briefings. You will now be informed of weapon shortages. [#14](https://github.com/provector/goship2000-port/issues/14)
 - Fixed text moving underneath the top sheet during briefing page transitions. [#16](https://github.com/provector/goship2000-port/issues/16)
-- Fixed helicopter rotor animation on the moving map freezing when flying on a constant heading.
 - Fixed GPS changing the displayed TO BASE order to FLY TO when reopening the map.
 - Fixed joystick rudder and collective response issues after returning from GPS.
 - Fixed slow collective axis movements being ignored after time compression.
-- Fixed several controller binding issues involving trigger release, shared axes, modifiers and GPS commands.
 - Fixed incorrect pilot selection when entering the Office without a previously selected pilot.
 - Fixed squadron name alignment and Armaments screen lettering and spacing. [#12](https://github.com/provector/goship2000-port/issues/12)
 - Fixed Intercept Moving objectives being incorrectly displayed in Outfit Summary. Improved handling of long objective descriptions.
 - Fixed `Selector #2` being ignored when declining a commission.
-- Fixed incorrect save allowance restoration during Phoenix recovery.
 - Fixed original PC rotor sound behaviour at minimum collective.
 - Fixed overlapping Amiga cannon bursts and weapons bay sound effects. [#5](https://github.com/provector/goship2000-port/issues/5)
-- Fixed formation sound effects after loading a saved mission.
-- Fixed repeated music preview activation when holding SPACE in SETUP.
 
 ### Beta Release 1.RC1-W6.0 
 
