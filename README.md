@@ -56,6 +56,7 @@
 - Improved controller configuration screens, assignment descriptions and button previews.
 - Added progress indicator during Amiga resource preparation.
 - Previously unused Amiga AGA music track is now exported to extras/Unused Amiga AGA Track.flac.
+- Added Original Amiga Sound/Music creators names to intro credits animation.
 - Added skippable credits screen to the introduction.
 - Improved recording resource verification times.
 - Improved Linux startup diagnostics and bundled library loading.
