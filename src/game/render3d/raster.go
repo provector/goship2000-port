@@ -1,6 +1,7 @@
 package render3d
 
 import (
+	"encoding/binary"
 	"fmt"
 	"gunship2000-assets/game/world"
 	"gunship2000-assets/internal/rasterlayout"
@@ -189,6 +190,9 @@ func visitLine(a, b Point, visit func(int, int)) {
 }
 
 func DrawLine(dst []byte, a, b Point, ink byte, bounds Rect) error {
+	return drawLine(dst, a, b, ink, bounds, nil)
+}
+func drawLine(dst []byte, a, b Point, ink byte, bounds Rect, haze *atmosphereBuffer) error {
 	if !targetBoundsValid(dst, bounds) {
 		return fmt.Errorf("invalid indexed line target or bounds")
 	}
@@ -201,13 +205,16 @@ func DrawLine(dst []byte, a, b Point, ink byte, bounds Rect) error {
 	}
 	visitLine(a, b, func(x, y int) {
 		if x >= bounds.Left && x <= bounds.Right && y >= bounds.Top && y <= bounds.Bottom {
+			if haze != nil {
+				haze.span(y, x, x, 1)
+			}
 			dst[y*targetWidth(dst)+x] = ink
 		}
 	})
 	return nil
 }
 
-type spans struct{ left, right [1024]int }
+type spans struct{ left, right [rasterlayout.MaxHeight]int }
 
 // reset initializes all rows visible to this caller, including boundary closures.
 func (s *spans) reset(top, bottom int) {
@@ -226,6 +233,32 @@ func (s *spans) add(x, y int) {
 		}
 	}
 }
+
+// edge receives clipped endpoints in ascending Y order. Only the two
+// extrema of each row contribute. visitLine increments Y after step i
+// exactly when (i+1)*dy > dx/2 + row*dx, including the strict tie rule.
+func (s *spans) edge(a, z Point) {
+	dx, dy, sign := z.X-a.X, z.Y-a.Y, 1
+	if dx < 0 {
+		dx = -dx
+		sign = -1
+	}
+	if dx < 4 || dx < 3*dy {
+		visitLine(a, z, s.add)
+		return
+	}
+	start := 0
+	for row := 0; row <= dy; row++ {
+		end := dx
+		if row < dy {
+			end = (dx/2 + row*dx) / dy
+		}
+		s.add(a.X+sign*start, a.Y+row)
+		s.add(a.X+sign*end, a.Y+row)
+		start = end + 1
+	}
+}
+
 func (s *spans) vertical(x, y0, y1 int, b Rect) {
 	if y0 < b.Top {
 		y0 = b.Top
@@ -297,7 +330,7 @@ func (s *spans) polygon(points []Point, b Rect, clip edgeClipper) error {
 		if a.Y > z.Y {
 			a, z = z, a
 		}
-		visitLine(a, z, s.add)
+		s.edge(a, z)
 	}
 	return nil
 }
@@ -320,13 +353,38 @@ func fillPolygonMaterialOwned(dst []byte, points []Point, word uint16, bounds Re
 }
 
 func fillPolygonSpans(dst []byte, points []Point, word uint16, bounds Rect, options byte, carrier *Carrier, clip edgeClipper, feedback *world.TerrainFeedback, owner *spanOwnership, field SurfaceOwner) (diagnostic bool, err error) {
+	var rows spans
+	return rows.rasterize(dst, points, word, bounds, options, carrier, clip, feedback, owner, field)
+}
+
+// A nil workspace selects stack-local storage for custom or nested calls.
+func (s *spans) fill(dst []byte, points []Point, word uint16, bounds Rect, options byte, carrier *Carrier, clip edgeClipper, feedback *world.TerrainFeedback, owner *spanOwnership, field SurfaceOwner) (diagnostic bool, err error) {
+	if s == nil {
+		return fillPolygonSpans(dst, points, word, bounds, options, carrier, clip, feedback, owner, field)
+	}
+	return s.rasterize(dst, points, word, bounds, options, carrier, clip, feedback, owner, field)
+}
+func (s *spans) rasterize(dst []byte, points []Point, word uint16, bounds Rect, options byte, carrier *Carrier, clip edgeClipper, feedback *world.TerrainFeedback, owner *spanOwnership, field SurfaceOwner) (diagnostic bool, err error) {
 	if !targetBoundsValid(dst, bounds) {
 		return false, fmt.Errorf("invalid indexed polygon target or bounds")
+	}
+	// A contained edge cannot reach outside its endpoint rows. Preserve
+	// the original bounds for clipped closures and cache callbacks.
+	if clip == nil && len(points) >= 2 {
+		top, bottom := bounds.Bottom, bounds.Top
+		for _, p := range points {
+			if p.X < bounds.Left || p.X > bounds.Right || p.Y < bounds.Top || p.Y > bounds.Bottom {
+				top, bottom = bounds.Top, bounds.Bottom
+				break
+			}
+			top = min(top, p.Y)
+			bottom = max(bottom, p.Y)
+		}
+		bounds.Top, bounds.Bottom = top, bottom
 	}
 	if clip == nil && targetWidth(dst) != Width {
 		clip = func(_ int, a, z Point, b Rect) (Point, Point, bool, int, error) { return clipLineTarget(a, z, b, true) }
 	}
-	var s spans
 	if err := s.polygon(points, bounds, clip); err != nil {
 		return false, err
 	}
@@ -453,7 +511,7 @@ func fillDiscOwned(dst []byte, center Point, radius int, word uint16, b Rect, op
 // checkerParity is the explicit two-ink VGA span phase in logical coordinates.
 func checkerParity(x, y int) int { return (x + y) & 1 }
 func fillSpan(dst []byte, y, l, r int, word uint16, options byte, carrier *Carrier) bool {
-	if len(dst) > Width*Height*4 {
+	if rasterlayout.MappedPixels(len(dst)) {
 		return fillMappedSpan(dst, y, l, r, word, options, carrier)
 	}
 	if len(dst) == Width*Height*4 {
@@ -465,6 +523,13 @@ func logicalSpan(dst []byte, y, l, r int, word uint16, options byte, carrier *Ca
 	lo, hi := byte(word), byte(word>>8)
 	if lo == hi && lo != 0 && lo != 0xff {
 		row := dst[l : r+1]
+		if len(row) >= 32 {
+			ink := uint64(lo) * 0x0101010101010101
+			for len(row) >= 8 {
+				binary.LittleEndian.PutUint64(row, ink)
+				row = row[8:]
+			}
+		}
 		for i := range row {
 			row[i] = lo
 		}

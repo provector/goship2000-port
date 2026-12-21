@@ -33,12 +33,21 @@ func encodePage(samples []int16, raw []byte) ([]byte, error) {
 		return nil, errors.New("invalid stereo PCM page length")
 	}
 	var dst bytes.Buffer
-	enc, err := flac.NewEncoder(&dst, &meta.StreamInfo{
+	if err := writeStereoFLAC(&dst, raw); err != nil {
+		return nil, err
+	}
+	return dst.Bytes(), nil
+}
+
+// Prepared pages and standalone extras use the same lossless stereo encoder.
+func writeStereoFLAC(dst io.Writer, raw []byte) error {
+	n := len(raw) / 4
+	enc, err := flac.NewEncoder(dst, &meta.StreamInfo{
 		BlockSizeMin: blockFrames, BlockSizeMax: blockFrames, SampleRate: sampleRate,
 		NChannels: 2, BitsPerSample: 16, NSamples: uint64(n), MD5sum: md5.Sum(raw),
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for at := 0; at < n; at += blockFrames {
 		count := min(blockFrames, n-at)
@@ -46,18 +55,15 @@ func encodePage(samples []int16, raw []byte) ([]byte, error) {
 		for ch := 0; ch < 2; ch++ {
 			channel := make([]int32, count)
 			for i := range channel {
-				channel[i] = int32(samples[2*(at+i)+ch])
+				channel[i] = int32(int16(binary.LittleEndian.Uint16(raw[4*(at+i)+2*ch:])))
 			}
 			f.Subframes = append(f.Subframes, &frame.Subframe{SubHeader: frame.SubHeader{Pred: frame.PredVerbatim}, Samples: channel, NSamples: count})
 		}
 		if err := enc.WriteFrame(&f); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	if err := enc.Close(); err != nil {
-		return nil, err
-	}
-	return dst.Bytes(), nil
+	return enc.Close()
 }
 
 // decodePage accepts the bounded stereo profile emitted above. Inspect each

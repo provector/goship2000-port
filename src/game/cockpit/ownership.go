@@ -9,18 +9,18 @@ const logicalPixels = 320 * 200
 
 // A covered logical pass stores the current indexed image followed by its
 // equally sized ownership plane. Ordinary callers supply just the image.
-func LogicalTarget(dst []byte) bool { return len(dst) == logicalPixels || len(dst) == 2*logicalPixels }
+func LogicalTarget(dst []byte) bool { return len(dst) == logicalPixels || covered(dst) }
 
 func PutLogical(dst []byte, at int, ink byte) {
 	dst[at] = ink
-	if len(dst) == 2*logicalPixels {
+	if covered(dst) {
 		dst[logicalPixels+at] = 0
 	}
 }
 
 // OverlayScratch belongs to one view. Each interleaved physical sample is
 // drawn once, including destination-dependent remaps and transparent holes.
-type OverlayScratch struct{ plane []byte }
+type OverlayScratch struct{ plane, draft []byte }
 
 func (s *OverlayScratch) Draw(dst, owners []byte, scale int, draw func([]byte) error) error {
 	return s.DrawRect(dst, owners, scale, Full, draw)
@@ -29,7 +29,7 @@ func (s *OverlayScratch) Draw(dst, owners []byte, scale int, draw func([]byte) e
 // DrawRect transfers just the logical rectangle the supplied clipped writer
 // reads or writes. The callback still sees the original logical coordinates.
 func (s *OverlayScratch) DrawRect(dst, owners []byte, scale int, bounds Rect, draw func([]byte) error) error {
-	if len(dst) > 256000 {
+	if rasterlayout.MappedPixels(len(dst)) {
 		layout := rasterlayout.FromPixels(len(dst))
 		if layout == nil || len(owners) != 0 && len(owners) != len(dst) {
 			return fmt.Errorf("invalid overlay dimensions")
@@ -190,4 +190,75 @@ func scatterOverlayRow(dst, owners, plane []byte, start, row, left int, cols []u
 		dst[at] = plane[i]
 		owners[at] = plane[logicalPixels+i]
 	}
+}
+
+// During main cockpit composition a private draft records only writes,
+// never previous world pixels. Its trailing byte flags an unresolved read.
+// The ordinary image and covered image formats need no extra storage.
+const (
+	draftSize = 2*logicalPixels + 1
+	untouched = 1
+	aimRemap  = 2
+)
+
+func covered(dst []byte) bool { return len(dst) == 2*logicalPixels || len(dst) == draftSize }
+func readLogical(dst []byte, i int) byte {
+	if len(dst) == draftSize && dst[logicalPixels+i] != 0 {
+		dst[2*logicalPixels] = 1
+	}
+	return dst[i]
+}
+
+// ComposeMapped expands a single fresh logical cockpit where possible.
+// Compose reads immutable inputs. If an instrument needs the underlying
+// picture, discard the uncommitted draft and gather real samples instead.
+func (s *OverlayScratch) ComposeMapped(dst, owners []byte, scale int, a *Assets, in Inputs) error {
+	l := rasterlayout.FromPixels(len(dst))
+	fallback := func() error { return s.Draw(dst, owners, scale, func(d []byte) error { return Compose(d, a, in) }) }
+	if l == nil || !l.Mapped() || len(owners) != 0 && len(owners) != len(dst) {
+		return fallback()
+	}
+	if s.draft == nil {
+		s.draft = make([]byte, draftSize)
+	}
+	d := s.draft
+	tags := d[logicalPixels : 2*logicalPixels]
+	for i := range tags {
+		tags[i] = untouched
+	}
+	d[2*logicalPixels] = 0
+	err := Compose(d, a, in)
+	if d[2*logicalPixels] != 0 {
+		return fallback()
+	}
+	if err != nil {
+		return err
+	}
+	for y := 0; y < 200; y++ {
+		for x := 0; x < 320; x++ {
+			i := y*320 + x
+			tag := tags[i]
+			if tag == untouched {
+				continue
+			}
+			v := d[i]
+			for j := l.Y[y]; j < l.Y[y+1]; j++ {
+				off := j * l.Width
+				for k := off + l.X[x]; k < off+l.X[x+1]; k++ {
+					if tag == aimRemap {
+						old := dst[k]
+						if old < 0x60 || old >= 0x70 {
+							continue
+						}
+						v = old&15 | 0x18
+					}
+					dst[k] = v
+					if len(owners) > 0 {
+						owners[k] = 0
+					}
+				}
+			}
+		}
+	}
+	return nil
 }

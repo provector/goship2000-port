@@ -16,9 +16,11 @@ func availableEditions(preference configuration.AudioEditions, musicReady, effec
 	effective := configuration.UniformEditions(configuration.EditionPC)
 	if musicReady {
 		effective.Music = preference.Music.EffectivePreference()
+		effective.Playlist = preference.Playlist
 	}
 	if effectsReady {
 		effective.Effects = preference.Effects.EffectivePreference()
+		effective.MenuEffects = preference.MenuEffects
 	}
 	if speechReady {
 		effective.Speech = preference.Speech.EffectivePreference()
@@ -45,11 +47,11 @@ type musicRoute struct {
 
 // This table is scoped to the front-end GS4 module. It never interprets a GS2 flight event.
 func gs4MusicRoute(event uint16) musicRoute {
-	if event < 0x19 || event > 0x20 {
+	route, ok := configuration.FindMusicEvent(event)
+	if !ok {
 		return musicRoute{outcome: unresolvedMapping}
 	}
-	songs := [...]int{8, 7, 6, 5, 0, 3, 4, 2}
-	return musicRoute{mappedResource, songs[event-0x19]}
+	return musicRoute{mappedResource, route.Song}
 }
 func ownerMusicRoute(owner string) musicRoute {
 	switch owner {

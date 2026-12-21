@@ -54,10 +54,23 @@ func newRuntimeFrontEnd(assets *assetdata.OfficeAssets, store *gamestate.SaveSto
 
 func startFrontEnd(paths ApplicationPaths, rebuild bool, missionSeed *int64, brandSplash bool) (code int) {
 	started := false
+	var session *diagnostics.Session
+	var saves string
+	defer func() {
+		if session != nil {
+			defer session.Close()
+		}
+		if !started {
+			if v := recover(); v != nil {
+				code = showGameStartup(saves, diagnostics.StartupPanic(v))
+			}
+		}
+	}()
 
 	if err := validateSaveSeparation(paths); err != nil {
 		return showGameStartup("", err)
 	}
+	saves = paths.Saves
 	if err := gamestate.PrepareExistingCareer(paths.Saves, paths.Directory); err != nil {
 		return showGameStartup(paths.Saves, err)
 	}
@@ -66,17 +79,6 @@ func startFrontEnd(paths ApplicationPaths, rebuild bool, missionSeed *int64, bra
 	if sessionErr != nil {
 		fmt.Fprintln(os.Stderr, "Crash diagnostics unavailable:", sessionErr)
 	}
-	defer func() {
-		if v := recover(); v != nil {
-			if started {
-				panic(v)
-			}
-			code = showGameStartup(paths.Saves, fmt.Errorf("startup panic: %v", v))
-		}
-		if session != nil {
-			session.Close()
-		}
-	}()
 	var logs *diagnostics.Runtime
 	if logging.ShowLog || logging.WriteLog {
 		opts := diagnostics.Destinations(logging, os.Stdout, os.Stderr, logview.Open)
@@ -129,6 +131,7 @@ func startFrontEnd(paths ApplicationPaths, rebuild bool, missionSeed *int64, bra
 	controller.FilmDirectory = filepath.Join(paths.Saves, "replays")
 	controller.MissionDirectory = filepath.Join(paths.Saves, "missions")
 	controller.SummaryDirectory = paths.Saves
+	controller.CareerEndPresentation = paths.Config.CareerEndPresentation
 	controller.FadeMilliseconds = paths.Config.FadeMilliseconds
 	if err = controller.BeginStartup(assets.Startup); err != nil {
 		return showGameStartup(paths.Saves, err)
@@ -138,10 +141,13 @@ func startFrontEnd(paths ApplicationPaths, rebuild bool, missionSeed *int64, bra
 	if p := store.State().SelectedPilot(); p != nil {
 		fmt.Printf("Selected pilot: %s (%s)\n", p.Name, p.Rank)
 	}
+	controller.ModernLongbow = paths.Config.ModernLongbow
+	controller.ModernVisibility = paths.Config.ModernVisibility
+	controller.Atmosphere = paths.Config.Atmosphere
 	controller.SimplifiedFields = paths.Config.SimplifiedFields
 	controller.ConfigurePreflightGPS(paths.Config.LegacyCopyProtection, paths.Directory)
 	controller.Runtime = paths.Config.Runtime
-	err = menuui.RunOfficeWindow(controller.Office, menuui.WindowOptions{OnStarted: func() { started = true }, BrandSplash: brandSplash, InstallDirectory: paths.install(), AppDirectory: paths.Directory, Runtime: paths.Config.Runtime, DrawFPSCPU: paths.Config.DrawFPSCPU, FrontEnd: controller, AudioPreferences: paths.Config.audioPreferences(), SoundEffectsEnabled: &paths.Config.SoundEffectsEnabled, MusicEnabled: &paths.Config.MusicEnabled, WindowMode: configuration.Config(paths.Config).WindowMode(), SavesDirectory: paths.Saves, Width: paths.Config.WindowWidth, Height: paths.Config.WindowHeight, SquarePixels: paths.Config.SquarePixels, DrawPointer: true, TickRate: menuui.NominalOfficeTickRate})
+	err = menuui.RunOfficeWindow(controller.Office, menuui.WindowOptions{GroundExperiment: applicationMode != "installed", Port: configuration.Config(paths.Config), OnStarted: func() { started = true }, BrandSplash: brandSplash, InstallDirectory: paths.install(), AppDirectory: paths.Directory, Runtime: paths.Config.Runtime, ControllerPointerSpeed: paths.Config.ControllerPointerSpeed, GPU: paths.Config.GPU, DrawFPSCPU: paths.Config.DrawFPSCPU, FrontEnd: controller, AudioPreferences: paths.Config.audioPreferences(), SoundEffectsEnabled: &paths.Config.SoundEffectsEnabled, MusicEnabled: &paths.Config.MusicEnabled, WindowMode: configuration.Config(paths.Config).WindowMode(), SavesDirectory: paths.Saves, Width: paths.Config.WindowWidth, Height: paths.Config.WindowHeight, SquarePixels: paths.Config.SquarePixels, DrawPointer: true, TickRate: menuui.NominalOfficeTickRate})
 	if err != nil {
 		if !started {
 			return showGameStartup(paths.Saves, err)

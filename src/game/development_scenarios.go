@@ -14,7 +14,7 @@ import (
 )
 
 func validateDevelopmentScenarioArgs(flags *flag.FlagSet, name, application string) error {
-	found := false
+	found := menuui.IsVisibilityFlight(name)
 	for _, candidate := range menuui.DevelopmentScenarioNames {
 		found = found || candidate == name
 	}

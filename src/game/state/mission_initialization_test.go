@@ -268,3 +268,39 @@ func TestInitializationContactAfterHeightControl(t *testing.T) {
 		}
 	}
 }
+
+func TestGL6aFormationSourceOffsets(t *testing.T) {
+	a := initializationAssets(t)
+	m, err := GenerateMission(a.Missions.Generation, MissionInputs{MissionType: MissionFlight, Theatre: TheatrePersianGulf, Rank: RankBrigadierGeneral, Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, flight := initializedFlight(t, a.Missions, m)
+	if len(rows) != 5 {
+		t.Fatal("expected five occupied slots")
+	}
+	for formation, groups := range [][5]int{{}, {1, 1, 1, 0, 0}, {0, 0, 0, 1, 1}} {
+		for i, g := range groups {
+			flight[i].Group = g
+		}
+		got, err := launchObjects(a.Missions, m, rows, flight)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := m.Objects[0].Point()
+		x, y := start.X, start.Y
+		for i := range rows {
+			f := a.Missions.Generation.Tables.Initialization.Formation[(formation*5+i)*11:]
+			pt := got[i].Point()
+			if f[10] != 0x21 {
+				x, y = pt.X, pt.Y
+			} else {
+				pt.X += x
+				pt.Y += y
+			}
+			if pt.X-start.X != int32(binary.LittleEndian.Uint32(f[2:])) || pt.Y-start.Y != int32(binary.LittleEndian.Uint32(f[6:])) {
+				t.Fatalf("formation %d slot %d displaced", formation, i)
+			}
+		}
+	}
+}

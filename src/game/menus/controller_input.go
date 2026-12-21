@@ -9,17 +9,24 @@ import (
 	"gunship2000-assets/internal/branding"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
 
 type gameController struct {
 	trace                *flightInputTrace
+	pointerSpeed         int
 	swapYawRoll          bool
 	live                 *controllers.Live
 	status               string
 	collectivePolicy     string
 	generation           uint64
+	lastFlight           *FlightRuntime
+	lastGPS              bool
+	gpsFlightEpoch       uint64
+	returnLever          uint16
+	waitLever            bool
 	previous             map[string]bool
 	pointerOwned         bool
 	xFraction, yFraction float64
@@ -67,6 +74,9 @@ func (g *gameController) notice(s string) {
 func controllerContext(c *FrontEnd) (context, epoch string) {
 	context = "pointer"
 	epoch = string(c.Screen)
+	if c.crashLoadWindow() {
+		return "crash", "crash"
+	}
 	switch c.Screen {
 	case ScreenScene:
 		context = "flight"
@@ -96,6 +106,83 @@ func controllerContext(c *FrontEnd) (context, epoch string) {
 	return context, epoch
 }
 
+func (g *gameController) pollFlight(c *FrontEnd, context, epoch string, focused, realistic bool) controllers.LiveSample {
+	var scene *RenderingPreview
+	switch {
+	case c.Screen == ScreenScene:
+		scene = c.Rendering
+	case c.Screen == ScreenReplay && c.Viewer != nil && c.Viewer.Practice && c.Viewer.Playback != nil:
+		scene = c.Viewer.Playback.Preview()
+	}
+	var flight *FlightRuntime
+	if focused && scene != nil && scene.Flight != nil && !scene.Flight.Paused && scene.Flight.State != nil && scene.Flight.State.Terminal == nil {
+		flight = scene.Flight
+	}
+	gps := context == "gps"
+	transition := controllers.GPSNone
+	if flight != nil && flight == g.lastFlight && gps != g.lastGPS {
+		if gps {
+			transition = controllers.GPSEnter
+			g.gpsFlightEpoch = g.generation
+		} else {
+			transition = controllers.GPSLeave
+		}
+	}
+	if flight != nil && flight != g.lastFlight && flight.gpsPickup.epoch != 0 {
+		// Restoring a saved scene is not a GPS return. Its next recorded
+		// sample must use a fresh epoch even if the screen name is equal.
+		g.generation++
+	}
+	if flight != g.lastFlight || !focused {
+		transition = controllers.GPSDiscard
+		g.waitLever = false
+		g.gpsFlightEpoch = 0
+	}
+	g.lastFlight, g.lastGPS = flight, gps
+	s := g.live.PollBindings(epoch, focused, realistic, transition, func(id string) bool {
+		if d, ok := controllers.DirectionByID(id); ok {
+			return context == "flight" || d.Axis == "flight.pitch" || d.Axis == "flight.roll"
+		}
+		for _, cmd := range controllerCommands {
+			if cmd.ID == id {
+				// Arbitrate only fresh chords. Keep the same GPS input epoch
+				// so a held action cannot transfer when the operation changes.
+				if gps && cmd.Context == "gps" {
+					m := scene.GPS
+					operation := "gps_view"
+					switch {
+					case m.Support != nil && m.Support.Editing:
+						operation = "gps_support"
+					case m.Editing:
+						operation = "gps_route"
+					case m.Moving != 0:
+						operation = "gps_adjust"
+					}
+					a, ok := controllers.ActionByID(id)
+					return ok && slices.Contains(a.Contexts, operation)
+				}
+				return cmd.allowed(context)
+			}
+		}
+		return false
+	})
+	if s.Reset {
+		g.waitLever = false
+	}
+	if s.ReturnedFromGPS && flight.gpsPickup.epoch == g.gpsFlightEpoch && flight.gpsPickup.engaged && s.Absolute {
+		g.waitLever = true
+		g.returnLever = s.Lever
+	}
+	if g.waitLever {
+		if flight == nil || flight.collectiveOwner.Keyboard || !s.Absolute || !s.Connected || math.Abs(float64(s.Lever)-float64(g.returnLever)) >= 512 {
+			g.waitLever = false
+		} else {
+			s.Bound[2] = false
+		}
+	}
+	return s
+}
+
 // Merge precedes the common edge latch. OR merging held sources preserves a
 // keyboard press when the controller releases, and vice versa. No host cursor
 // warping or simulated OS key events are involved.
@@ -113,7 +200,7 @@ func (g *gameController) Merge(c *FrontEnd, b Buttons, seconds, mouseDX, mouseDY
 		// live flight uses its flight-model switch to override the device mode.
 		realistic := context == "flight" && c.Screen == ScreenScene && c.Rendering != nil &&
 			c.Rendering.Initialized != nil && c.Rendering.Initialized.Switches&4 != 0
-		s = g.live.PollFlight(epoch, focused, realistic)
+		s = g.pollFlight(c, context, epoch, focused, realistic)
 		g.notice(s.Status)
 		if policy := s.Mode + "/" + s.Source + "/" + s.SourceReason; s.Connected && policy != g.collectivePolicy {
 			g.collectivePolicy = policy
@@ -157,7 +244,11 @@ func (g *gameController) Merge(c *FrontEnd, b Buttons, seconds, mouseDX, mouseDY
 	// New input interpretation selects the source independent cyclic/rudder
 	// reader (SETUP bit02) at logical ticks. Old film operations never do so.
 	if s.Reset || g.generation == 0 {
-		g.generation++
+		if s.ReturnedFromGPS && g.gpsFlightEpoch != 0 {
+			g.generation = g.gpsFlightEpoch
+		} else {
+			g.generation++
+		}
 	}
 	b.Live = &flightcontrol.LiveInput{Axes: s.Axes, Bound: s.Bound, Digital: s.Directions, Lever: s.Lever, Absolute: s.Absolute, Mode: s.Mode, Slider: s.Slider, Epoch: g.generation}
 	if context == "flight" {
@@ -203,14 +294,7 @@ func (g *gameController) Merge(c *FrontEnd, b Buttons, seconds, mouseDX, mouseDY
 	}
 	for _, cmd := range controllerCommands {
 		down := s.Down[cmd.ID]
-		allowed := cmd.Context == context || cmd.Context == "global" || cmd.Context == "pointer" && context != "flight"
-		if cmd.ID == "menu.selector1" || cmd.ID == "menu.selector2" {
-			allowed = true
-		}
-		if cmd.Context == "global" && cmd.Token != "quit" && context != "flight" && context != "replay" {
-			allowed = false
-		}
-		if !allowed {
+		if !cmd.allowed(context) {
 			g.previous[cmd.ID] = down
 			continue
 		}
@@ -271,8 +355,9 @@ func (g *gameController) Merge(c *FrontEnd, b Buttons, seconds, mouseDX, mouseDY
 			// Fine quadratic motion, 120 logical pixels/s at full travel. Cursor
 			// time is uncompressed wall time, independent of presentation FPS.
 			dt := math.Max(0, math.Min(seconds, .25))
-			g.xFraction += xv * math.Abs(xv) * 120 * dt
-			g.yFraction += yv * math.Abs(yv) * 120 * dt
+			speed := 120 * math.Exp2(float64(g.pointerSpeed)/50)
+			g.xFraction += xv * math.Abs(xv) * speed * dt
+			g.yFraction += yv * math.Abs(yv) * speed * dt
 			dx, dy := int(g.xFraction), int(g.yFraction)
 			g.xFraction -= float64(dx)
 			g.yFraction -= float64(dy)
@@ -313,6 +398,23 @@ func (g *gameController) Merge(c *FrontEnd, b Buttons, seconds, mouseDX, mouseDY
 	return b
 }
 
+// A point dialog owns only the existing confirm/cancel controls. Changing
+// the polling epoch blocks held controls until they are released.
+func (g *gameController) pointMenuResponse(focused bool) (confirm, cancel bool) {
+	if g.live == nil {
+		return false, false
+	}
+	s := g.live.PollBindings("point-dialog", focused, false, controllers.GPSNone, func(id string) bool {
+		switch id {
+		case "menu.confirm", "menu.cancel", "menu.selector1", "menu.selector2":
+			return true
+		default:
+			return false
+		}
+	})
+	return s.Down["menu.confirm"] || s.Down["menu.selector1"], s.Down["menu.cancel"] || s.Down["menu.selector2"]
+}
+
 func applyControllerCommand(b *Buttons, context, token string, edge bool, keyHeld func(rune) bool) {
 	switch token {
 	case "selector1":
@@ -327,6 +429,12 @@ func applyControllerCommand(b *Buttons, context, token string, edge bool, keyHel
 		} else {
 			b.RightMouse = true
 		}
+	case "save-mission":
+		b.SaveMission = edge
+	case "load-mission":
+		b.LoadMission = edge
+	case "graphics-options":
+		b.GraphicsOptions = edge
 	case "quit":
 		b.AltQ = true
 	case "faster":
@@ -449,4 +557,18 @@ func applyControllerCommand(b *Buttons, context, token string, edge bool, keyHel
 			b.Text = append(b.Text, r)
 		}
 	}
+}
+
+func (cmd controllerCommand) allowed(context string) bool {
+	if context == "crash" {
+		return cmd.ID == "window.session_point"
+	}
+	allowed := cmd.Context == context || cmd.Context == "global" || cmd.Context == "pointer" && context != "flight"
+	if cmd.ID == "menu.selector1" || cmd.ID == "menu.selector2" {
+		allowed = true
+	}
+	if cmd.Context == "global" && cmd.Token != "quit" && context != "flight" && context != "replay" {
+		allowed = false
+	}
+	return allowed
 }

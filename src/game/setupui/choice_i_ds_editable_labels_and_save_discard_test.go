@@ -116,7 +116,7 @@ func TestExposedMenusAndNoActionInConfig(t *testing.T) {
 	}
 	c := configuration.DefaultConfig()
 	for _, q := range Catalogue("controls") {
-		if q.ID != "back" && (q.Set != nil || !(q.Kind == "disabled" || q.Kind == "device" || q.Kind == "basic" || q.Kind == "controller_advanced" || q.Kind == "reset_bindings" || q.Kind == "collective_mode" || q.Kind == "collective_source")) {
+		if q.ID != "back" && (q.Set != nil || !(q.Kind == "disabled" || q.Kind == "device" || q.Kind == "basic" || q.Kind == "controller_advanced" || q.Kind == "controller_axis" || q.Kind == "reset_bindings" || q.Kind == "collective_mode" || q.Kind == "collective_source")) {
 			t.Fatal("unexpected general-config action in controller menu", q.ID)
 		}
 	}

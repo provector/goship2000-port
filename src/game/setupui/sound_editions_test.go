@@ -8,7 +8,7 @@ import (
 
 func TestSoundEditionCombinations(t *testing.T) {
 	rows := soundEditionRows()
-	for mask := 0; mask < 16; mask++ {
+	for mask := 0; mask < 32; mask++ {
 		var c configuration.Config
 		c.MusicVolume = 37
 		c.MusicEnabled = true
@@ -32,7 +32,7 @@ func TestSoundEditionCombinations(t *testing.T) {
 		expected := "custom"
 		if mask == 0 {
 			expected = "pc"
-		} else if mask == 15 {
+		} else if mask == 31 {
 			expected = "amiga"
 		}
 		if rows[0].Get(&loaded) != expected || loaded.Audio != c.Audio || loaded.MusicVolume != 37 || !loaded.MusicEnabled {

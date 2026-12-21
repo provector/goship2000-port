@@ -1,5 +1,17 @@
 # Historical film and view fixtures
 
+This optional developer procedure requires a Git checkout containing
+commit `154cae101d993a191769d51fe3d120fb4a65a89f` and its `src` tree.
+A standalone source archive or shallow checkout may lack this history.
+Check with `git cat-file -e 154cae101d993a191769d51fe3d120fb4a65a89f:src`
+before starting. Use Python 3.12 or later, Git, a compatible Go toolchain,
+cached modules for both revisions and trusted private fixture copies.
+Supply absolute paths, including a new, private output path. The helper
+runs the specified tools locally and links other fixture directories
+into the output. Treat the linked inputs as read-only.
+No private films, recovery files or game data are included.
+Ordinary playback does not require this procedure or a companion file.
+
 Use disposable copies of the private acceptance inputs. The current player accepts the current replay container. The protected P2/P3 tests hash their historical source before invoking the explicit converter. Other viewer tests receive converted copies and retain their original gameplay checkpoints. Keep the unrecovered film separate from the published recovery witness.
 
 From the repository root, with the established Go toolchain and offline module cache available, run the following against a new output directory. The JSON is the retained test environment with absolute fixture paths, including `GS2000_TEST_GO` and `GS2000_FIXTURE_ROOT`.

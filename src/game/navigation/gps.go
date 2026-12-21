@@ -42,6 +42,7 @@ type GPS struct {
 	CargoReleaseAvailable   bool // Published source-selected SHIP cargo eligibility; player-only integration.
 	FARPPresent             bool
 	HomeError               string
+	PlayerReturning         bool // Display-only provenance: player B retains the ordinary route mode.
 	Markers                 []cockpit.MapMarker
 	DeliverySites           []Point // Sighted pending sites, for GPS presentation only.
 	Mission                 *cockpit.MapMission
@@ -224,6 +225,9 @@ func (g *GPS) FinishEdit() {
 					clear(r.Raw[at : at+8])
 				}
 				g.Routes[g.Selected] = *r
+				if g.Selected == 0 {
+					g.PlayerReturning = false
+				}
 				if g.Selected != 0 && g.routeFinished != nil {
 					g.routeFinished(g.Selected)
 				}
@@ -244,6 +248,9 @@ func (g *GPS) FinishEdit() {
 	if r.Index() == 0 {
 		g.CancelUnfinishedWingmanRoute()
 	} else {
+		if g.Selected == 0 {
+			g.PlayerReturning = false
+		}
 		r.SetIndex(1)
 		r.Raw[1] = 3
 		if g.followerOrders && g.Selected != 0 {
@@ -359,6 +366,9 @@ func (g *GPS) Handle(in Input) (int, error) {
 		p := g.Center
 		r := g.displayedRoute(g.Selected)
 		p.Tail = r.Point(g.Moving).Tail
+		if g.Selected == 0 && p != r.Point(g.Moving) {
+			g.PlayerReturning = false
+		}
 		_ = r.SetPoint(g.Moving, p)
 	}
 	switch strings.ToLower(in.Key) {
@@ -398,6 +408,7 @@ func (g *GPS) Handle(in Input) (int, error) {
 				return 0, fmt.Errorf("%s", g.HomeError)
 			}
 			g.Routes[0].HomeFrom(g.Base, g.Home, g.FARP, g.FARPPresent)
+			g.PlayerReturning = true
 		}
 	case "1", "2", "3":
 		if g.Low && !g.Editing && (g.Selected == 0 || g.followerOrders) && g.Routes[g.Selected].Raw[1] != 8 {
@@ -426,6 +437,11 @@ func (g *GPS) Handle(in Input) (int, error) {
 	return 0, nil
 }
 func (g *GPS) Draw(dst []byte, w *world.World, a *cockpit.Assets) error {
+	return g.DrawWithSweep(dst, w, a, g.SweepPhase)
+}
+
+// DrawWithSweep shares the flight display phase across the map and its inset.
+func (g *GPS) DrawWithSweep(dst []byte, w *world.World, a *cockpit.Assets, sweep uint16) error {
 	if len(dst) != 64000 || w == nil || a == nil {
 		return fmt.Errorf("GPS requires320x200 prepared world/cockpit")
 	}
@@ -482,16 +498,11 @@ func (g *GPS) Draw(dst []byte, w *world.World, a *cockpit.Assets) error {
 		}
 	}
 	// The main map uses ordinary shift8; the reduced overview uses shift10.
-	// The source's extra low-map invocation has its own sweep increment.
-	mainSweep := g.SweepPhase
-	if g.Low {
-		mainSweep -= 5000
-	}
-	if err := g.drawMapOverlay(dst, a, false, mainSweep); err != nil {
+	if err := g.drawMapOverlay(dst, a, false, sweep); err != nil {
 		return err
 	}
 	if g.Low {
-		if err := g.drawMapOverlay(dst, a, true, g.SweepPhase); err != nil {
+		if err := g.drawMapOverlay(dst, a, true, sweep); err != nil {
 			return err
 		}
 		// VGA1929 flags7 centers both axes; zero pixels preserve the overview.
@@ -546,13 +557,16 @@ func (g *GPS) Draw(dst []byte, w *world.World, a *cockpit.Assets) error {
 	return nil
 }
 
+// MapSweepStep is the native 08a8 rotor increment in turn units.
+const MapSweepStep = 5000
+
 // AdvanceUI owns source-style map phases. Original GPS poll wall-time remains
-// uncalibrated; the native modal's70Hz policy is separate from frozen flight.
+// uncalibrated; the native modal's 70 Hz policy is separate from frozen flight.
 func (g *GPS) AdvanceUI() {
 	g.BlinkPhase++
-	g.SweepPhase += 5000
+	g.SweepPhase += MapSweepStep
 	if g.Low {
-		g.SweepPhase += 5000 // main and reduced-map08a8 calls are both reached.
+		g.SweepPhase += MapSweepStep // main and reduced-map08a8 calls are both reached.
 	}
 }
 

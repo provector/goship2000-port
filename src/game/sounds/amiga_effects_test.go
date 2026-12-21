@@ -167,3 +167,52 @@ func TestAmigaEffectsCallbackAllocation(t *testing.T) {
 		t.Fatalf("callback allocations %.3f", a)
 	}
 }
+
+func TestAmigaBurstLifetime(t *testing.T) {
+	p, ref := effectsFixture(t), effectsFixture(t)
+	l := FlightListener{}
+	burst := FlightOccurrence{Action: ShortRelease, Owner: 101}
+	if !ref.DispatchFlightEffect(7, burst, l) {
+		t.Fatal("reference")
+	}
+	want := make([]float32, 262)
+	ref.RenderStereo(want, 131)
+	got := make([]float32, len(want))
+	for i := 0; i < 131; i++ {
+		p.DispatchFlightEffect(7, burst, l)
+		if i == 40 {
+			p.SetEffectsPaused(true)
+			silence := make([]float32, 300)
+			p.RenderStereo(silence, 150)
+			if !slices.Equal(silence, make([]float32, 300)) {
+				t.Fatal("pause")
+			}
+			p.SetEffectsPaused(false)
+		}
+		p.RenderStereo(got[2*i:2*i+2], 1)
+	}
+	if s := p.Status().AmigaEffects; s.Started != 1 || s.Peak != 1 || s.Active != 0 || !slices.Equal(got, want) {
+		t.Fatalf("retrigger changed PCM, phase or timer: %+v", s)
+	}
+	p.DispatchFlightEffect(7, burst, l)
+	other := burst
+	other.Owner++
+	p.DispatchFlightEffect(0x29, other, l)
+	p.DispatchFlightEffect(4, FlightOccurrence{}, l)
+	bay := FlightOccurrence{Action: BayToggled, Owner: 100}
+	p.DispatchFlightEffect(0, bay, l)
+	p.RenderStereo(got[:20], 10)
+	p.DispatchFlightEffect(0, bay, l)
+	if s := p.Status().AmigaEffects; s.Active != 4 || s.Started != 6 || p.fx.voices[3].remaining != 131 {
+		t.Fatal("distinct owners and bay replacement", s)
+	}
+	p.ResetFlightEffectVoices()
+	if p.Status().AmigaEffects.Active != 0 {
+		t.Fatal("flight reset")
+	}
+	p.DispatchFlightEffect(7, burst, l)
+	p.RenderStereo(got, 131)
+	if !slices.Equal(got, want) {
+		t.Fatal("stale phase after reset")
+	}
+}

@@ -16,7 +16,7 @@ func TestFloatingGeometryDraft(t *testing.T) {
 	u.open("graphics")
 	idx := -1
 	for i, s := range u.settings {
-		if s.ID == "floating" {
+		if s.ID == "renderer" {
 			if idx >= 0 {
 				t.Fatal("duplicate")
 			}
@@ -27,7 +27,11 @@ func TestFloatingGeometryDraft(t *testing.T) {
 		t.Fatal("missing experimental switch or wrong default")
 	}
 	u.activate(idx)
-	if d.Config.Runtime.FloatingGeometry || u.Table.GetCell(idx, 1).Text != "Off" {
+	if !d.Config.GPU.OpenGL {
+		t.Fatal("missing OpenGL")
+	}
+	u.activate(idx)
+	if d.Config.Runtime.FloatingGeometry || d.Config.GPU.OpenGL || u.Table.GetCell(idx, 1).Text != "Integer (Software)" {
 		t.Fatal("toggle failed")
 	}
 	other, err := configuration.Load(path)

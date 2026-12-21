@@ -21,16 +21,25 @@ var roughCrashEnds = [...]time.Duration{
 }
 
 type crashPresentation struct {
-	kind    string
-	amiga   bool
-	elapsed time.Duration
-	frames  [len(roughCrashEnds)]*image.RGBA
+	hardware bool // presentation provenance only
+	kind     string
+	amiga    bool
+	elapsed  time.Duration
+	frames   [len(roughCrashEnds)]*image.RGBA
 	// VCR controls are redrawn above the retained indexed scene on every poll.
 	viewer [len(roughCrashEnds)]struct {
 		pixels  []byte
 		palette color.Palette
 	}
-	audio crashSceneAudio
+	// Indexed crash pictures for the existing point dialog's palette remap.
+	pointFrames    [len(roughCrashEnds)]crashPointFrame
+	deferredResult bool
+	audio          crashSceneAudio
+}
+
+type crashPointFrame struct {
+	pixels  []byte
+	palette color.Palette
 }
 
 func (p *crashPresentation) duration() time.Duration {
@@ -98,6 +107,10 @@ func (c *FrontEnd) advanceCrashClock(seconds float64) error {
 	if q.finished() && c.Screen == ScreenCrash {
 		c.finishCrashAudio()
 		c.crash = nil
+		if q.deferredResult {
+			c.Screen = ScreenScene
+			return c.finishSortieResult()
+		}
 		return c.enterSortieDebrief()
 	}
 	return nil

@@ -37,6 +37,14 @@ A suggested credit for unmodified artwork is:
 
 For modified artwork, add an accurate description such as "Modified: resized and recoloured" and retain supplied notices of earlier modifications. Keep any supplied source link and applicable notices. Attribution may be provided in an accompanying notice, documentation or credits, as appropriate to the medium and the licence.
 
+## Separate career illustrations
+
+`src/internal/assets/fort-rucker.png` and `src/internal/assets/pentagon.png`
+are additional illustrations generated for this port’s Fort Rucker and
+Pentagon career endings. They are separate from the branding masters and
+from the player’s original game data. This inventory does not extend the
+branding licence to those illustrations.
+
 ## Separate rights and materials
 
 The project's source-code licence is separate. Third-party code, fonts and other third-party material retain their own licences and notices.

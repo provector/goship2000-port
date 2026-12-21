@@ -13,7 +13,7 @@ import (
 )
 
 const Filename = "controls.cfg"
-const Version = 4
+const Version = 6
 const PreviewDeadZone = 0.05
 const CaptureThreshold = 0.35
 
@@ -38,9 +38,10 @@ func (d Device) Key() string {
 }
 
 type State struct {
-	Axes    []float64
-	Buttons []bool
-	Hats    []uint8
+	Axes              []float64
+	Buttons           []bool
+	Hats              []uint8
+	KeyboardModifiers uint8 // Bits 0 and 1 are the physical F13 and F14 keys.
 }
 type Snapshot struct {
 	Devices    []Device
@@ -53,19 +54,44 @@ type Backend interface {
 	Close()
 }
 type Control struct {
-	Kind      string `json:"kind"`
-	Index     int    `json:"index"`
-	Direction uint8  `json:"direction,omitempty"`
-	Sign      int8   `json:"sign,omitempty"`
+	Modifier  *Control `json:"modifier,omitempty"`
+	Span      float64  `json:"span,omitempty"`
+	Rest      float64  `json:"rest,omitempty"`
+	Kind      string   `json:"kind"`
+	Index     int      `json:"index"`
+	Direction uint8    `json:"direction,omitempty"`
+	Sign      int8     `json:"sign,omitempty"`
+}
+
+func (c Control) action() Control {
+	c.Modifier = nil
+	return c
+}
+
+// Axis endpoints and calibrated travel in the same direction share a physical input.
+func (c Control) signal() Control {
+	c.Modifier = nil
+	if c.Kind == "axis_travel" {
+		c.Kind = "axis_endpoint"
+		c.Span = 0
+		c.Rest = 0
+	}
+	return c
 }
 
 func (c Control) String() string {
-	if c.Kind == "axis_endpoint" {
-		sign := "+"
+	if c.Modifier != nil {
+		return c.Modifier.String() + " + " + c.action().String()
+	}
+	if c.Kind == "axis_endpoint" || c.Kind == "axis_travel" {
+		direction := "High"
 		if c.Sign < 0 {
-			sign = "-"
+			direction = "Low"
 		}
-		return fmt.Sprintf("Axis %d %s endpoint", c.Index+1, sign)
+		return fmt.Sprintf("Axis %02d %s", c.Index+1, direction)
+	}
+	if c.Kind == "key_modifier" {
+		return fmt.Sprintf("F%d", c.Index+13)
 	}
 	if c.Kind == "button" {
 		return fmt.Sprintf("Button %02d", c.Index+1)
@@ -74,6 +100,15 @@ func (c Control) String() string {
 	return fmt.Sprintf("Hat %d %s", c.Index+1, names[c.Direction])
 }
 func (c Control) Held(s State) bool {
+	if c.Modifier != nil && !c.Modifier.Held(s) {
+		return false
+	}
+	if c.Kind == "key_modifier" {
+		return c.Index >= 0 && c.Index < 2 && s.KeyboardModifiers&(1<<c.Index) != 0
+	}
+	if c.Kind == "axis_travel" {
+		return c.travel(s) >= 0.5
+	}
 	if c.Kind == "axis_endpoint" {
 		return c.Index >= 0 && c.Index < len(s.Axes) && float64(c.Sign)*s.Axes[c.Index] >= 0.95
 	}
@@ -83,8 +118,29 @@ func (c Control) Held(s State) bool {
 	return c.Kind == "hat" && c.Index >= 0 && c.Index < len(s.Hats) && s.Hats[c.Index] == c.Direction
 }
 func (c Control) Validate() error {
+	if m := c.Modifier; m != nil {
+		if m.Modifier != nil || c.signal() == m.signal() {
+			return fmt.Errorf("a combination requires two distinct digital controls")
+		}
+		if c.signal().Kind == "axis_endpoint" && m.signal().Kind == "axis_endpoint" && c.Index == m.Index {
+			return fmt.Errorf("one axis cannot supply both members of a combination")
+		}
+		if m.Kind == "key_modifier" {
+			if *m != (Control{Kind: "key_modifier", Index: m.Index}) || m.Index < 0 || m.Index > 1 {
+				return fmt.Errorf("unsupported keyboard modifier")
+			}
+		} else if err := m.Validate(); err != nil {
+			return err
+		}
+	}
 	if c.Index < 0 || c.Index >= 512 {
 		return fmt.Errorf("invalid control index")
+	}
+	if c.Kind == "axis_travel" && c.Index < 128 && c.Direction == 0 && (c.Sign == 1 || c.Sign == -1) && c.Rest >= -1 && c.Rest <= 1 && float64(c.Sign)*c.Rest < 1 && c.Span >= 0 && c.Span <= 1-float64(c.Sign)*c.Rest {
+		return nil
+	}
+	if c.Rest != 0 || c.Span != 0 {
+		return fmt.Errorf("invalid resting position")
 	}
 	if c.Kind == "axis_endpoint" && c.Index < 128 && c.Direction == 0 && (c.Sign == -1 || c.Sign == 1) {
 		return nil
@@ -144,6 +200,17 @@ func (b Binding) Uses() []Control {
 	}
 	return nil
 }
+func (b Binding) physicalControls() []Control {
+	controls := b.Uses()
+	for i, c := range controls {
+		controls[i] = c.action()
+		if c.Modifier != nil {
+			controls = append(controls, *c.Modifier)
+		}
+	}
+	return controls
+}
+
 func (b Binding) Validate(axis bool) error {
 	switch b.Kind {
 	case "":
@@ -170,6 +237,7 @@ func (b Binding) Validate(axis bool) error {
 }
 
 type Profile struct {
+	Deadzones        map[string]int     `json:"deadzones,omitempty"`
 	AxisConvention   string             `json:"axis_convention,omitempty"`
 	CollectiveSource string             `json:"collective_source,omitempty"`
 	ID               string             `json:"id"`
@@ -179,9 +247,10 @@ type Profile struct {
 	AxisButtons      map[string]Binding `json:"axis_buttons,omitempty"`
 }
 type Config struct {
-	Version  int                `json:"version"`
-	Selected string             `json:"selected_profile,omitempty"`
-	Profiles map[string]Profile `json:"profiles"`
+	AxisButtonThreshold int                `json:"axis_button_threshold,omitempty"`
+	Version             int                `json:"version"`
+	Selected            string             `json:"selected_profile,omitempty"`
+	Profiles            map[string]Profile `json:"profiles"`
 }
 
 func Defaults() Config { return Config{Version: Version, Profiles: map[string]Profile{}} }
@@ -194,6 +263,15 @@ func Clone(c Config) Config {
 func (c Config) Validate() error {
 	if c.Version < 1 || c.Version > Version {
 		return fmt.Errorf("version: supported version is %d (found %d)", Version, c.Version)
+	}
+	if c.AxisButtonThreshold != 0 && (c.AxisButtonThreshold < 10 || c.AxisButtonThreshold > 95) {
+		return fmt.Errorf("axis button threshold must be 10–95 percent")
+	}
+	if c.Version < 6 && RequiresVersion(c) >= 6 {
+		return fmt.Errorf("button combinations require controls version 6")
+	}
+	if c.Version < 5 && RequiresVersion(c) >= 5 {
+		return fmt.Errorf("extended analogue controls require controls version 5")
 	}
 	if c.Profiles == nil || len(c.Profiles) > 128 {
 		return fmt.Errorf("profiles: object with at most128profiles required")
@@ -222,6 +300,12 @@ func (c Config) Validate() error {
 		if c.Version < 3 && (p.AxisConvention != "" || p.CollectiveSource != "" || p.CollectiveMode == "relative_height") {
 			return fmt.Errorf("profile requires controls version3")
 		}
+		for key, n := range p.Deadzones {
+			_, split := splitAction(key)
+			if _, axis := splitPairs[key]; (!axis && !split) || n < 0 || n > 50 {
+				return fmt.Errorf("invalid deadzone for %s", key)
+			}
+		}
 		if p.Bindings == nil || len(p.Bindings) > 512 {
 			return fmt.Errorf("too many bindings")
 		}
@@ -239,8 +323,8 @@ func (c Config) Validate() error {
 			if e := partialPairValid(b); e != nil {
 				return e
 			}
-			for _, v := range b.Uses() {
-				if v.Kind == "button" && v.Index >= p.Device.Buttons || v.Kind == "hat" && v.Index >= p.Device.Hats || v.Kind == "axis_endpoint" && v.Index >= p.Device.Axes {
+			for _, v := range b.physicalControls() {
+				if v.Kind == "button" && v.Index >= p.Device.Buttons || v.Kind == "hat" && v.Index >= p.Device.Hats || (v.Kind == "axis_endpoint" || v.Kind == "axis_travel") && v.Index >= p.Device.Axes {
 					return fmt.Errorf("%s: direction control absent from device", axis)
 				}
 			}
@@ -253,6 +337,12 @@ func (c Config) Validate() error {
 			if !ok {
 				return fmt.Errorf("profile %s: unknown action %s", id, key)
 			}
+			if _, split := splitAction(key); split && (b.Kind != "control" || b.Control == nil || b.Control.Kind != "axis_travel" || b.Control.Modifier != nil) {
+				return fmt.Errorf("%s requires directional analogue travel", key)
+			}
+			if b.Kind == "axis" && hasSplit(p, key) {
+				return fmt.Errorf("%s has full and split bindings", key)
+			}
 			e := b.Validate(a.Axis)
 			if c.Version >= 2 && a.Axis && b.Kind == "pair" {
 				e = partialPairValid(b)
@@ -263,12 +353,34 @@ func (c Config) Validate() error {
 			if b.Kind == "axis" && b.Axis >= p.Device.Axes {
 				return fmt.Errorf("%s: axis absent from saved device layout", key)
 			}
-			for _, v := range b.Uses() {
-				if v.Kind == "button" && v.Index >= p.Device.Buttons || v.Kind == "hat" && v.Index >= p.Device.Hats || v.Kind == "axis_endpoint" && v.Index >= p.Device.Axes {
+			for _, v := range b.physicalControls() {
+				if v.Kind == "button" && v.Index >= p.Device.Buttons || v.Kind == "hat" && v.Index >= p.Device.Hats || (v.Kind == "axis_endpoint" || v.Kind == "axis_travel") && v.Index >= p.Device.Axes {
 					return fmt.Errorf("%s: control absent from saved device layout", key)
 				}
 			}
 		}
+		if c.Version >= 6 {
+			check := func(id string, b Binding) error {
+				if b.Control != nil && b.Control.Modifier != nil {
+					if owners := Conflicts(p, id, b); len(owners) > 0 {
+						return fmt.Errorf("%s combination conflicts with %s", id, strings.Join(owners, ", "))
+					}
+				}
+				return nil
+			}
+			for key, b := range p.Bindings {
+				if err := check(key, b); err != nil {
+					return err
+				}
+			}
+			for _, d := range AxisDirections {
+				b, _ := EffectiveBinding(p, d.ID)
+				if err := check(d.ID, b); err != nil {
+					return err
+				}
+			}
+		}
+
 	}
 	return nil
 }
@@ -311,7 +423,8 @@ func Conflicts(p Profile, id string, b Binding) []string {
 		if a, ok := ActionByID(key); ok && a.Axis && old.Kind == "pair" {
 			continue
 		}
-		if d, ok := DirectionByID(key); ok && id == d.Axis {
+
+		if d, ok := DirectionByID(key); ok && d.Axis == id && b.Kind == "pair" {
 			continue
 		}
 		if LogicalID(key) == LogicalID(id) || old.Kind == "" {
@@ -328,9 +441,20 @@ func Conflicts(p Profile, id string, b Binding) []string {
 			continue
 		}
 		hit := old.Kind == "axis" && b.Kind == "axis" && old.Axis == b.Axis
+		for _, d := range SplitAxes {
+			hit = hit || (d.ID == key && d.Axis == id && b.Kind == "axis") || (d.ID == id && d.Axis == key && old.Kind == "axis")
+		}
+		for _, c := range b.physicalControls() {
+			hit = hit || old.Kind == "axis" && (c.Kind == "axis_travel" || c.Kind == "axis_endpoint") && old.Axis == c.Index
+		}
+		for _, x := range old.physicalControls() {
+			hit = hit || b.Kind == "axis" && (x.Kind == "axis_travel" || x.Kind == "axis_endpoint") && x.Index == b.Axis
+		}
+		_, oldSplit := splitAction(key)
+		_, newSplit := splitAction(id)
 		for _, x := range old.Uses() {
 			for _, y := range b.Uses() {
-				hit = hit || x == y
+				hit = hit || digitalConflict(x, y, oldSplit || newSplit)
 			}
 		}
 		if hit {
@@ -339,6 +463,19 @@ func Conflicts(p Profile, id string, b Binding) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func digitalConflict(a, b Control, analogue bool) bool {
+	if a.Modifier != nil && b.Modifier != nil {
+		return a.signal() == b.signal() && a.Modifier.signal() == b.Modifier.signal()
+	}
+	if b.Modifier != nil {
+		a, b = b, a
+	}
+	if a.Modifier != nil {
+		return a.Modifier.signal() == b.signal() || analogue && a.signal() == b.signal()
+	}
+	return a.signal() == b.signal()
 }
 
 // Only a unique candidate AND unique saved profile can auto-reattach. A selected
@@ -404,15 +541,5 @@ func Label(id string) string {
 // once, then applies the user's saved inversion. Legacy profiles keep their
 // effective flight mapping; new/reset profiles use native-v1 with Invert Off.
 func AxisValue(p Profile, id string, s State, absolute bool) float64 {
-	b := p.Bindings[id]
-	invert := b.Invert
-	b.Invert = false
-	v := b.Value(s, absolute)
-	if p.AxisConvention == "native-v1" && b.Kind == "axis" && id == "flight.collective" {
-		v = -v
-	}
-	if invert {
-		v = -v
-	}
-	return v
+	return analogueValue(p, id, s, absolute, true)
 }

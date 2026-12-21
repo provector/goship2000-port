@@ -11,6 +11,7 @@ import (
 // publishes a replacement after input, so Draw never consults mutable mission,
 // SHIP or route state. Selected actor and player identity are separate domains.
 type PanelSnapshot struct {
+	PlayerReturning     bool // Presentation intent for the player B command.
 	Selected            int
 	Player              byte
 	LeaderA, LeaderB    int8 // DATA5a5/55f: Control0488 + 4/3*70 + 5.
@@ -61,6 +62,9 @@ func (p PanelSnapshot) HeaderInk() byte {
 func (p PanelSnapshot) ordersLiteral() string {
 	if p.Control[1] == 2 && p.Height < 2 { // signed JL boundary at4:ae57.
 		return "gps-landed"
+	}
+	if p.PlayerReturning && p.Selected == int(p.Player) {
+		return "gps-mode-8"
 	}
 	return fmt.Sprintf("gps-mode-%d", int8(p.Control[1]))
 }

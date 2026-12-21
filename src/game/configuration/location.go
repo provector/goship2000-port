@@ -3,13 +3,14 @@ package configuration
 import (
 	"errors"
 	"fmt"
+	"gunship2000-assets/internal/storeowner"
 	"os"
 	"path/filepath"
 )
 
 // Location and its ownership handle are retained until all writing has finished.
 type Location struct {
-	*os.File
+	*storeowner.Guard
 	Install, Data string
 }
 

@@ -253,3 +253,23 @@ func TestMovingObjectivePanelPixels(t *testing.T) {
 		}
 	}
 }
+
+func TestGPSReturnLabelUsesTheWingmanLiteral(t *testing.T) {
+	p := PanelSnapshot{Selected: 0, Player: 0}
+	p.Control[1] = 3
+	if p.ordersLiteral() != "gps-mode-3" {
+		t.Fatal("ordinary player route")
+	}
+	p.PlayerReturning = true
+	if p.ordersLiteral() != "gps-mode-8" {
+		t.Fatal("player return")
+	}
+	p.Selected = 1
+	if p.ordersLiteral() != "gps-mode-3" {
+		t.Fatal("player intent leaked to wingman")
+	}
+	p.Control[1] = 8
+	if p.ordersLiteral() != "gps-mode-8" {
+		t.Fatal("wingman return")
+	}
+}

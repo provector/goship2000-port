@@ -50,3 +50,6 @@ func objectID(path string) (string, error) {
 }
 
 func contended(err error) bool { return errors.Is(err, windows.ERROR_LOCK_VIOLATION) }
+
+// Windows always uses the ProgramData range table.
+func (*Guard) reserveTrees([]Tree) error { return nil }

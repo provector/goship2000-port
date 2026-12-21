@@ -30,7 +30,7 @@ func retireGenerated(root string) error {
 	}
 	if _, e = os.Lstat(filepath.Join(root, "packs.json")); e == nil {
 		// The verified packed layout also owns the catalog and three data packs.
-		if _, e = assets.LogicalResourceProfile(root); e != nil {
+		if e = assets.VerifyPreparedProfile(root); e != nil {
 			return e
 		}
 		for _, n := range []string{"packs.json", "core.g2pak", "intro.g2pak", "audio.g2pak"} {

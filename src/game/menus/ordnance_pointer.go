@@ -139,8 +139,9 @@ func (v *OrdnanceView) drawRowPointer(frame, source []byte, phase int) {
 	}
 	sequence := [6]int{0, 1, 2, 3, 2, 1}
 	sx := (8 + sequence[phase%len(sequence)]) * 16
+	top := v.rowPointer.y + v.optionLabelOffset(v.rowHit(v.rowPointer.y))
 	for y := 0; y < 16; y++ {
-		dy := v.rowPointer.y + y
+		dy := top + y
 		if dy < 0 || dy >= 191 {
 			continue
 		}

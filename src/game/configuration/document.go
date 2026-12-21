@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gunship2000-assets/internal/distance"
 	"gunship2000-assets/internal/userpack"
 	"io"
 	"math"
@@ -37,6 +38,17 @@ func (e *MissingError) Error() string {
 func (e *MissingError) Unwrap() error { return os.ErrNotExist }
 func field(name, msg string) error    { return fmt.Errorf("%s: %s", name, msg) }
 func (c Config) Validate() error {
+	switch c.CareerEndPresentation {
+	case "", CareerEndOriginal, CareerEndPort:
+	default:
+		return fmt.Errorf("career_end_presentation must be original or port")
+	}
+	if c.SetupUIScaleQuarters < 2 || c.SetupUIScaleQuarters > 12 {
+		return field("setup_ui_scale_quarters", "must be an integer in 2..12")
+	}
+	if c.ControllerPointerSpeed < -100 || c.ControllerPointerSpeed > 100 {
+		return field("controller_pointer_speed", "must be -100..100")
+	}
 	switch c.OriginalSource {
 	case "", OriginalCustom, OriginalSteam, OriginalGOG, OriginalUnselected:
 	default:
@@ -91,6 +103,9 @@ func (c Config) Validate() error {
 	}
 	if _, e := ParseRecordingLimit(fmt.Sprint(c.ReplayMaxMiB)); e != nil {
 		return field("replay_max_mib", e.Error())
+	}
+	if !c.GPU.OpenGL && (c.Runtime.PresentationFPS > 60 || ExtendedSize(c.Runtime.SimulationResolution)) {
+		return fmt.Errorf("extended display settings require OpenGL")
 	}
 	if e := c.Runtime.Validate(); e != nil {
 		return field("runtime", e.Error())
@@ -195,16 +210,32 @@ func decodeSettingsAt(path, install string, b []byte) (*Document, error) {
 	if e := uniqueKeys(b); e != nil {
 		return nil, fmt.Errorf("%s: %w", path, e)
 	}
-	if e := rejectKnownNull(raw, reflect.TypeOf(Config{}), "config"); e != nil {
-		return nil, fmt.Errorf("%s: %w", path, e)
-	}
 	c := DefaultConfig()
+	// A read alone must keep the original interpretation of older profiles.
+	// Only ordinary player startup upgrades an unmarked store.
+	c.ModernDefaultsApplied = false
+	// Absent GPU settings predate hardware selection. An existing OpenGL
+	// selection without a variant keeps the previous enhanced path.
+	c.GPU.OpenGL, c.GPU.Legacy = false, false
+	c.Runtime.Distance = distance.Settings{}
+	c.ModernVisibility = false
 	// U2 encoded a saved Off by omitting the runtime key. Fresh packs have
 	// an explicit Modern value; absence in a pre-existing document means Off.
 	c.Runtime.FloatingGeometry = false
 	filtered := make(map[string]json.RawMessage)
 	for k, v := range raw {
 		filtered[k] = v
+	}
+	// Invalid SETUP display preferences fall back to 1x so the player can
+	// always open SETUP and save a usable value.
+	if v, ok := filtered["setup_ui_scale_quarters"]; ok {
+		var quarters int
+		if json.Unmarshal(v, &quarters) != nil || quarters < 2 || quarters > 12 {
+			filtered["setup_ui_scale_quarters"] = json.RawMessage("4")
+		}
+	}
+	if e := rejectKnownNull(filtered, reflect.TypeOf(Config{}), "config"); e != nil {
+		return nil, fmt.Errorf("%s: %w", path, e)
 	}
 	// Preserve unrelated future runtime fields without treating them as consumers.
 	// Historical RuntimeOptions.UnmarshalJSON remains strict for film readers.
@@ -252,9 +283,13 @@ func decodeSettingsAt(path, install string, b []byte) (*Document, error) {
 		filtered["ui"], _ = json.Marshal(old)
 	}
 	clean, _ := json.Marshal(filtered)
+	if _, ok := raw["modern_longbow"]; !ok {
+		c.ModernLongbow = false
+	}
 	if e = json.Unmarshal(clean, &c); e != nil {
 		return nil, fmt.Errorf("%s: field/type: %w", path, e)
 	}
+	c.Atmosphere = c.Atmosphere.Normalized()
 	if !filepath.IsAbs(c.Saves) && !filepath.IsLocal(c.Saves) {
 		var anchor saveOrigin
 		b, err := os.ReadFile(filepath.Join(filepath.Dir(path), saveOriginName))
@@ -303,6 +338,9 @@ func decodeSettingsAt(path, install string, b []byte) (*Document, error) {
 	if e = ValidateStorePaths(install, filepath.Dir(path), c); e != nil {
 		return nil, fmt.Errorf("%s: %w", path, e)
 	}
+	// Empty and retired trials resolve to the default. Do not rewrite the
+	// player's file until an explicit save.
+	c.GPU.PatternMotion = PatternModes()[c.GPU.PatternIndex()]
 	return &Document{Path: path, installation: install, Config: c, raw: raw, fingerprint: sha256.Sum256(b)}, nil
 }
 
@@ -352,13 +390,14 @@ func InitializeAt(path, install string) (*Document, bool, error) {
 func (c Config) MarshalJSON() ([]byte, error) {
 	type settings Config
 	type savedRuntime struct {
+		Distance distance.Settings `json:"drawing_distance"`
 		RuntimeOptions
 		Floating bool `json:"floating_point_rendering"`
 	}
 	return json.Marshal(struct {
 		settings
 		Runtime savedRuntime `json:"runtime"`
-	}{settings(c), savedRuntime{c.Runtime, c.Runtime.FloatingGeometry}})
+	}{settings(c), savedRuntime{c.Runtime.Distance.Normalized(), c.Runtime, c.Runtime.FloatingGeometry}})
 }
 
 func merge(old, new map[string]json.RawMessage) map[string]json.RawMessage {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	rl "github.com/gen2brain/raylib-go/raylib"
 	assetdata "gunship2000-assets/game/assets"
+	"gunship2000-assets/game/configuration"
 	"gunship2000-assets/game/diagnostics"
 	"gunship2000-assets/game/nativeaudio"
 	sound "gunship2000-assets/game/sounds"
@@ -17,8 +18,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 )
+
+// raylib's desktop GLFW backend forwards the extended keycodes unchanged.
+const keyF13 int32 = 302
 
 func RunOfficeWindow(o *Office, options WindowOptions) error {
 	if options.FrontEnd != nil {
@@ -52,7 +57,32 @@ func RunOfficeWindow(o *Office, options WindowOptions) error {
 		level = rl.LogInfo
 	}
 	rl.SetTraceLogLevel(level)
-	rl.SetConfigFlags(rl.FlagWindowResizable)
+	// Opt-in experiment acceptance route. Use the actual loaded document,
+	// context and scene, then exit before opening input and sound devices.
+	probe := os.Getenv("GOSHIP2000_GL_PROBE") == "1" && os.Getenv("GOSHIP2000_DATA_DIR") != ""
+	if probe {
+		rl.SetConfigFlags(rl.FlagWindowHidden | rl.FlagWindowUnfocused)
+	} else {
+		rl.SetConfigFlags(rl.FlagWindowResizable)
+	}
+	if branding.DeveloperTools && options.Development {
+		// The controller, career and replay owners keep their disposable stores.
+		if os.Getenv("GOSHIP2000_TRIAL_PERSIST") == "1" {
+			scratch := filepath.Dir(options.AppDirectory)
+			if (filepath.Base(scratch) == "tmp" || filepath.Base(scratch) == ".sessions") && filepath.Base(filepath.Dir(scratch)) == "manual-test" {
+				options.graphicsStore = filepath.Join(filepath.Dir(scratch), "store")
+			}
+		}
+		if effect := os.Getenv("GOSHIP2000_TRIAL_WEATHER"); effect != "" {
+			w := options.GPU.Weather.Normalized()
+			w.Force = effect
+			if w.Mode == "Original" {
+				w.Mode = "Enhanced"
+			}
+			options.GPU.Weather = w.Normalized()
+		}
+	}
+	requestAdapter(options.GPU)
 	preferPositionableGameWindow()
 	rl.InitWindow(int32(options.Width), int32(options.Height), "goship2000")
 	if !rl.IsWindowReady() {
@@ -62,6 +92,31 @@ func RunOfficeWindow(o *Office, options WindowOptions) error {
 		return fmt.Errorf("raylib could not create a window / graphics context")
 	}
 	defer rl.CloseWindow()
+	var world worldDisplay
+	world.start(options.GPU)
+	defer world.close()
+	if probe {
+		if !rl.IsWindowHidden() || rl.IsWindowFocused() {
+			return fmt.Errorf("graphics probe requires an unfocused hidden window")
+		}
+		if options.FrontEnd != nil {
+			fmt.Println(MainWindowTitle)
+			fmt.Printf("GL5h profiles=%+v savedir=%s\n", options.FrontEnd.Atmosphere.Independent(), options.graphicsStore)
+		}
+		fmt.Printf("GL5 game store=%s rendering=%s graphics=%+v resolution=%s fps=%d meter=%t\n", options.AppDirectory, options.GPU.Renderer(options.Runtime), options.GPU, options.Runtime.SimulationResolution, options.Runtime.PresentationFPS, options.DrawFPSCPU)
+		if options.GPU.OpenGL && world.device == nil {
+			return fmt.Errorf("OpenGL initialisation failed")
+		}
+		if flightScene(options.FrontEnd) {
+			tex, e := world.frame(options.FrontEnd, options.GPU)
+			if e != nil {
+				return e
+			}
+			fmt.Printf("GL5 active=%s texture=%dx%d actors=%+v\n", activeRenderer(options.FrontEnd, tex.ID != 0), tex.Width, tex.Height, world.last)
+			fmt.Printf("GL5h visibility=%v weather=%+v particles=%d\n", options.FrontEnd.Rendering.glVisibility(options.GPU.Weather.Normalized().Mode), options.GPU.Weather.Normalized(), world.mainPass.Particles)
+		}
+		return nil
+	}
 	releaseExport := bindScreenshotOutput(options.SavesDirectory)
 	defer releaseExport()
 	shots := windowScreenshots{saves: options.SavesDirectory, level: level}
@@ -71,23 +126,36 @@ func RunOfficeWindow(o *Office, options WindowOptions) error {
 	}
 	rl.SetWindowTitle(MainWindowTitle)
 	branding.SetGameIcon()
-	graphics := graphicsWindow{desktop: openDesktopFullscreen(), nativeWayland: nativeWaylandGameWindow()}
+	graphics := graphicsWindow{surfacePreview: surfaceStart(options.Port, options.GroundExperiment || branding.DeveloperTools || options.Port.GraphicsMemory.Selected != "original"), desktop: openDesktopFullscreen(), nativeWayland: nativeWaylandGameWindow()}
 	defer graphics.desktop.close()
+	defer func() {
+		if err := graphics.flush(options, true); err != nil {
+			fmt.Println(err)
+		}
+	}()
+	graphics.recoverStartup()
 	initial := graphics.currentWindow()
 	initial.mode = options.WindowMode
+	if options.GPU.OpenGL && initial.mode == configuration.Windowed {
+		initial = fitExtendedWindow(initial)
+	}
 	graphics.setDisplayWindow(initial)
 	defer rl.EnableCursor()
 	if options.FrontEnd != nil {
 		rl.SetExitKey(rl.KeyNull)
 	}
 	rl.SetWindowMinSize(320, 200)
-	rl.SetTargetFPS(int32(options.Runtime.PresentationFPS))
+	lastFPS := options.Runtime.PresentationFPS
+	rl.SetTargetFPS(int32(lastFPS))
+	synced := rl.IsWindowState(rl.FlagVsyncHint)
 	meter := presentationstats.Start(options.DrawFPSCPU)
 	gamepad := openGameController(options.AppDirectory)
+	gamepad.pointerSpeed = options.ControllerPointerSpeed
 	gamepad.swapYawRoll = options.Runtime.SwapYawRollAxis
 	defer gamepad.Close()
 	capture := mouseCapture{}
 	latch := windowInput{}
+	var gpsKeys [2]gpsArrow
 	if options.BrandSplash && options.FrontEnd != nil && options.FrontEnd.Screen == ScreenStartup {
 		closed, err := presentBrand(options, &shots, gamepad, &latch, &capture, meter)
 		if closed || err != nil {
@@ -127,7 +195,7 @@ func RunOfficeWindow(o *Office, options WindowOptions) error {
 		}
 	}
 	rgba, err := assetdata.FrameRGBA(o.Frame(options.DrawPointer), o.Assets.Palette)
-	if options.FrontEnd != nil {
+	if options.FrontEnd != nil && !(world.device != nil && options.GPU.OpenGL && flightScene(options.FrontEnd)) {
 		rgba, err = options.FrontEnd.RenderRGBA(options.DrawPointer)
 	}
 	if err != nil {
@@ -139,7 +207,14 @@ func RunOfficeWindow(o *Office, options WindowOptions) error {
 	if texture.ID == 0 {
 		return fmt.Errorf("raylib could not upload office texture")
 	}
-	defer func() { rl.UnloadTexture(texture) }()
+	// Keep the opening target during Alt+O so cancellation needs no allocation.
+	var opening rl.Texture2D
+	defer func() {
+		rl.UnloadTexture(texture)
+		if opening.ID != 0 {
+			rl.UnloadTexture(opening)
+		}
+	}()
 	rl.SetTextureFilter(texture, rl.FilterPoint)
 	clock := tickAccumulator{Rate: options.TickRate}
 	paused := false
@@ -187,7 +262,24 @@ func RunOfficeWindow(o *Office, options WindowOptions) error {
 	logNotice := ""
 	noticeInk := rl.White
 	logNoticeUntil := time.Time{}
+	if world.failed {
+		logNotice = "OpenGL unavailable. Using software."
+		logNoticeUntil = time.Now().Add(6 * time.Second)
+	}
+	var lastRain float32
+	dryAudio := options.Development && os.Getenv("GOSHIP2000_DRY_AUDIO") == "1"
 	for frame := 0; ; frame++ {
+		// The active flight backend may have changed during a replay.
+		if c := options.FrontEnd; c != nil && isMissionScreen(c.Screen) {
+			glFlight := world.device != nil && options.GPU.OpenGL
+			c.combinedForecast = glFlight && !options.GPU.Legacy && (options.GPU.Weather.Mode == "Combined" || options.GPU.Weather.Mode == "Enhanced")
+			if c.Mission != nil && c.Mission.View != nil {
+				c.Mission.View.intel.software = !glFlight
+			}
+		}
+		if err := graphics.flush(options, false); err != nil {
+			logNotice, noticeInk, logNoticeUntil = err.Error(), rl.White, time.Now().Add(6*time.Second)
+		}
 		elapsed := float64(rl.GetFrameTime())
 		for key := range graphics.consumed {
 			if !rl.IsKeyDown(key) {
@@ -198,6 +290,9 @@ func RunOfficeWindow(o *Office, options WindowOptions) error {
 		f11Makes, altMake := 0, false
 		screenshotCount := 0
 		for key := rl.GetKeyPressed(); key != 0; key = rl.GetKeyPressed() {
+			if (key == keyF13 || key == keyF13+1) && gamepad.live != nil && gamepad.live.UsesKeyboardModifier(int(key-keyF13)) {
+				continue
+			} // GLFW F13/F14 are controller modifiers.
 			if graphics.consumed[key] {
 				continue
 			}
@@ -239,12 +334,62 @@ func RunOfficeWindow(o *Office, options WindowOptions) error {
 		}
 		closeRequested := rl.WindowShouldClose()
 		keyMakes, pointChord := graphics.takePointShortcut(keyMakes, (altHeld || altMake) && !otherModifier)
-		blocked, notice := point.input(options.FrontEnd, keyMakes, pointChord, closeRequested, &graphics)
+		focused := rl.IsWindowFocused() && !rl.IsWindowMinimized()
+		pointKeys := keyMakes
+		if !focused {
+			pointChord, pointKeys = noPointAction, nil
+		}
+		if gamepad.live != nil {
+			var held uint8
+			for i := int32(0); i < 2; i++ {
+				if rl.IsKeyDown(keyF13 + i) {
+					held |= 1 << i
+				}
+			}
+			gamepad.live.KeyboardModifiers = held
+		}
+		if point.open {
+			confirm, cancel := gamepad.pointMenuResponse(focused)
+			if cancel {
+				pointKeys = append(pointKeys, rl.KeyEscape)
+			} else if confirm {
+				pointKeys = append(pointKeys, rl.KeyEnter)
+			}
+		}
+		blocked, notice := point.input(options.FrontEnd, pointKeys, pointChord, closeRequested, &graphics)
 		if point.restored {
+			if engine, p := graphicsScene(options.FrontEnd); p != nil {
+				engine.Atmosphere = options.FrontEnd.Atmosphere
+				p.atmosphere = engine.Atmosphere
+				applyDisplay(options.FrontEnd, options.Runtime)
+			}
 			point.syncRestoredAudio(audio, options.FrontEnd.Rendering.collectiveRotorPitch())
 		}
 		if !blocked {
-			blocked, notice = graphics.input(&options, keyMakes, altHeld || altMake, closeRequested, &meter)
+			if graphics.menu != nil {
+				keyMakes = graphics.controllerKeys(gamepad, keyMakes, focused)
+			}
+			if branding.DeveloperTools && options.Development && focused && (graphics.keyDown(rl.KeyLeftControl) || graphics.keyDown(rl.KeyRightControl)) && !altHeld && graphics.menu == nil && !closeRequested && rl.IsKeyPressed(rl.KeyGrave) {
+				if _, p := graphicsScene(options.FrontEnd); p != nil {
+					if graphics.keyDown(rl.KeyLeftShift) || graphics.keyDown(rl.KeyRightShift) {
+						if options.GPU.OpenGL {
+							modes := configuration.PatternModes()
+							options.GPU.PatternMotion = modes[(options.GPU.PatternIndex()+1)%len(modes)]
+							logNotice, noticeInk, logNoticeUntil = "Mem Pattern  "+options.GPU.PatternMotion, rl.White, time.Now().Add(1500*time.Millisecond)
+						}
+					} else {
+						prefs := displayPreferences{options.Runtime, graphics.currentWindow(), options.DrawFPSCPU}
+						g := &graphicsOptions{gpu: options.GPU, draft: prefs, original: prefs, dirty: true, row: 1, shortcut: true}
+						g.cycle(1)
+						applyDisplay(options.FrontEnd, g.draft.runtime)
+						graphics.menu = g
+						graphics.confirmAfterUpload = true
+						blocked = true
+					}
+				}
+			} else {
+				blocked, notice = graphics.input(&options, keyMakes, altHeld || altMake, false, closeRequested, &meter)
+			}
 		}
 		inputTime, elapsed := inputClock.frame(elapsed, blocked)
 		if blocked {
@@ -320,7 +465,8 @@ func RunOfficeWindow(o *Office, options WindowOptions) error {
 			active = inside && y < logicalHeight
 			actualPointerActive = active // Explicit synthetic development pointer only.
 		}
-		if options.FrontEnd != nil && !blocked {
+		switch {
+		case options.FrontEnd != nil && !blocked:
 			c := options.FrontEnd
 			anyKey := false
 			debriefKey := false
@@ -350,7 +496,7 @@ func RunOfficeWindow(o *Office, options WindowOptions) error {
 			}
 			text := []rune{}
 			for key := rl.GetCharPressed(); key != 0; key = rl.GetCharPressed() {
-				if graphics.consumed[rl.KeyO] && (key == 'o' || key == 'O') || graphics.consumed[rl.KeyL] && (key == 'l' || key == 'L') {
+				if graphics.consumed[rl.KeyO] && (key == 'o' || key == 'O') || graphics.consumed[rl.KeyL] && (key == 'l' || key == 'L') || graphics.consumed[rl.KeyK] && (key == 'k' || key == 'K') {
 					continue
 				}
 				if !suppressEnter || key != '\r' && key != '\n' {
@@ -393,19 +539,56 @@ func RunOfficeWindow(o *Office, options WindowOptions) error {
 				}
 			}
 			b := Buttons{LastMessage: lastMessage, Jettison: jettison, ReplayMap: alt && graphics.keyDown(rl.KeyM), ReplayResume: alt && graphics.keyDown(rl.KeyX), ReplayDemo: alt && graphics.keyDown(rl.KeyY), CompressionIncrease: flightModifiers && !shiftHeld && graphics.keyDown(rl.KeyRightBracket), CompressionReset: flightModifiers && !shiftHeld && graphics.keyDown(rl.KeyLeftBracket), WeaponTriggerPressed: !suppressEnter && flightModifiers && !shiftHeld && triggerPressed, WeaponTrigger: flightModifiers && !shiftHeld && ((!pointer.SuppressButtons && rl.IsMouseButtonDown(rl.MouseButtonLeft)) || !suppressEnter && (graphics.keyDown(rl.KeyEnter) || graphics.keyDown(rl.KeyKpEnter))), RocketSalvoKeys: [3]bool{flightModifiers && !shiftHeld && graphics.keyDown(rl.KeyOne), flightModifiers && !shiftHeld && graphics.keyDown(rl.KeyTwo), flightModifiers && !shiftHeld && graphics.keyDown(rl.KeyFour)}, OrdnanceNext: flightModifiers && !shiftHeld && !utilityKeys.spaceConsumed && graphics.keyDown(rl.KeySpace), GPSOpen: !pointer.SuppressF10 && flightModifiers && !shiftHeld && graphics.keyDown(rl.KeyF10), GPSKey: gpsKey, WingmanOrder: wingmanOrder, DefenseKeys: [4]bool{flightModifiers && !shiftHeld && !utilityKeys.mConsumed && graphics.keyDown(rl.KeyM), flightModifiers && !shiftHeld && graphics.keyDown(rl.KeySlash), flightModifiers && !shiftHeld && graphics.keyDown(rl.KeyN), flightModifiers && !shiftHeld && graphics.keyDown(rl.KeyPeriod)}, WaypointKeys: [2]bool{flightModifiers && !shiftHeld && graphics.keyDown(rl.KeySix), flightModifiers && !shiftHeld && graphics.keyDown(rl.KeySeven)}, InputTime: inputTime, PointerRelative: pointer.Relative, PointerDX: pointer.DX, PointerDY: pointer.DY, PointerEpoch: pointer.Reset, AltC: alt && graphics.keyDown(rl.KeyC), AltT: alt && graphics.keyDown(rl.KeyT), FlightKeys: flightKeys, FlightPause: pauseChord(graphics.keyDown(rl.KeyP), alt, ctrl, shiftHeld), FlightFocusLost: !rl.IsWindowFocused() || rl.IsWindowMinimized(), MenuHome: !alt && !ctrl && graphics.keyDown(rl.KeyHome), MenuEnd: !alt && !ctrl && graphics.keyDown(rl.KeyEnd), MenuTab: !alt && !ctrl && graphics.keyDown(rl.KeyTab) && !(graphics.keyDown(rl.KeyLeftShift) || graphics.keyDown(rl.KeyRightShift)), MenuBackTab: !alt && !ctrl && graphics.keyDown(rl.KeyTab) && (graphics.keyDown(rl.KeyLeftShift) || graphics.keyDown(rl.KeyRightShift)), PageUp: !alt && !ctrl && graphics.keyDown(rl.KeyPageUp), PageDown: !alt && !ctrl && graphics.keyDown(rl.KeyPageDown), SceneDirections: [4]bool{graphics.keyDown(rl.KeyLeft) || graphics.keyDown(rl.KeyKp4), graphics.keyDown(rl.KeyRight) || graphics.keyDown(rl.KeyKp6), graphics.keyDown(rl.KeyUp) || graphics.keyDown(rl.KeyKp8), graphics.keyDown(rl.KeyDown) || graphics.keyDown(rl.KeyKp2)}, FunctionKeys: functionKeys, ViewShift: graphics.keyDown(rl.KeyLeftShift) || graphics.keyDown(rl.KeyRightShift), AltS: alt && graphics.keyDown(rl.KeyS), X: x, Y: y, Inside: active, LeftMouse: !pointer.SuppressButtons && rl.IsMouseButtonDown(rl.MouseButtonLeft), RightMouse: !pointer.SuppressButtons && rl.IsMouseButtonDown(rl.MouseButtonRight), Space: !utilityKeys.spaceConsumed && graphics.keyDown(rl.KeySpace), Enter: !suppressEnter && (graphics.keyDown(rl.KeyEnter) || graphics.keyDown(rl.KeyKpEnter)), Escape: graphics.keyDown(rl.KeyEscape), AltQ: (graphics.keyDown(rl.KeyLeftAlt) || graphics.keyDown(rl.KeyRightAlt)) && graphics.keyDown(rl.KeyQ), AltE: (graphics.keyDown(rl.KeyLeftAlt) || graphics.keyDown(rl.KeyRightAlt)) && graphics.keyDown(rl.KeyE), Left: graphics.keyDown(rl.KeyLeft), Right: graphics.keyDown(rl.KeyRight), Up: graphics.keyDown(rl.KeyUp), Down: graphics.keyDown(rl.KeyDown), Backspace: graphics.keyDown(rl.KeyBackspace), Delete: graphics.keyDown(rl.KeyDelete), Close: closeRequested, ConfirmQuit: graphics.keyDown(rl.KeyY), Text: text, AnyKeyPressed: anyKey, AnyKeyDown: len(responseKeys) > 0}
+			dxKey, dyKey := 0, 0
+			if p := c.Rendering; focused && p != nil && p.GPS != nil && p.Flight != nil && !p.Flight.gpsNeedsRelease {
+				dirs := b.SceneDirections
+				for i, key := range [...]int32{rl.KeyLeft, rl.KeyRight, rl.KeyUp, rl.KeyDown} {
+					dirs[i] = dirs[i] || graphics.keyPressed(key)
+				}
+				speed := c.Runtime.GPSSpeed()
+				dxKey = gpsKeys[0].step(inputTime, dirs[0], dirs[1], speed)
+				dyKey = gpsKeys[1].step(inputTime, dirs[2], dirs[3], speed)
+				b.SceneDirections = [4]bool{}
+				b.Left, b.Right, b.Up, b.Down = false, false, false, false
+			} else {
+				gpsKeys = [2]gpsArrow{}
+			}
+			b.portraitModifiers = ctrl && shiftHeld && alt
 			mdx, mdy := float64(pointer.DX), float64(pointer.DY)
 			if !pointer.Relative {
 				mdx = float64(motion.X) * 320 / viewport.Width
 				mdy = float64(motion.Y) * 200 / viewport.Height
 			}
+
 			b = gamepad.Merge(c, b, elapsed, mdx, mdy, alt, func(r rune) bool {
 				if r >= 'a' && r <= 'z' {
 					r -= 32
 				}
 				return graphics.keyDown(int32(r))
 			})
+			if b.LoadMission || b.SaveMission {
+				request := saveMissionPoint
+				if b.LoadMission {
+					request = loadMissionPoint
+				}
+				blocked, _ = point.input(c, nil, request, closeRequested, &graphics)
+			}
+			if !blocked && b.GraphicsOptions {
+				blocked, _ = graphics.input(&options, nil, false, true, closeRequested, &meter)
+			}
+			if blocked {
+				break
+			}
 			previousButtons := latch.previous
 			a := latch.ReadViewport(b, viewport)
+			if dxKey != 0 || dyKey != 0 {
+				if a.PointerReset || !a.PointerRelative {
+					a.PointerDX, a.PointerDY = 0, 0
+				}
+				a.PointerRelative, a.PointerReset = true, false
+				a.PointerDX += dxKey
+				a.PointerDY += dyKey
+			}
 			if c.Screen == ScreenSettings && c.gps.required && rl.IsWindowFocused() {
 				// Physical makes include the numeric keypad regardless of Num Lock.
 				// Do not also consume the character queue for these same digits.
@@ -559,17 +742,23 @@ func RunOfficeWindow(o *Office, options WindowOptions) error {
 				latch.SuppressTextUntilRelease()
 			}
 			o = c.Office
-		} else if options.FrontEnd == nil {
+		case options.FrontEnd == nil:
 			o.SetPointer(x, y, active)
 		}
 		if branding.DeveloperTools && options.Development && options.CaptureDirectory != "" && (pointer.Acquire || pointer.Release || pointer.Reset || pointer.DX != 0 || pointer.DY != 0) {
 			witness := map[string]any{"frame": frame, "captured": pointer.Captured, "acquire": pointer.Acquire, "release": pointer.Release, "reset": pointer.Reset, "buttons_suppressed": pointer.SuppressButtons, "f10_suppressed": pointer.SuppressF10, "logical": [2]int{pointer.X, pointer.Y}, "delta": [2]int{pointer.DX, pointer.DY}, "backend_delta": [2]float32{motion.X, motion.Y}, "focused": rl.IsWindowFocused(), "minimized": rl.IsWindowMinimized()}
 			if options.FrontEnd != nil {
-				witness["screen"], witness["revision"] = options.FrontEnd.Screen, options.FrontEnd.Store.State().Revision
+				witness["screen"] = options.FrontEnd.Screen
+				if store := options.FrontEnd.Store; store != nil {
+					witness["revision"] = store.State().Revision
+				}
 			}
 			pointerWitnesses = append(pointerWitnesses, witness)
 		}
-		shouldHide := actualPointerActive && rl.IsWindowFocused() && options.DrawPointer
+		// The native cursor must stay hidden even when the application
+		// pointer is suppressed during the mission and paper animations.
+		transitioning := options.FrontEnd != nil && options.FrontEnd.transitionWithoutPointer()
+		shouldHide := (actualPointerActive || (active && transitioning)) && rl.IsWindowFocused() && options.DrawPointer
 		if !pointer.Captured && shouldHide != hidden {
 			if shouldHide {
 				rl.HideCursor()
@@ -652,21 +841,93 @@ func RunOfficeWindow(o *Office, options WindowOptions) error {
 				owner.beginCrashPresentation(false)
 			}
 		}
+		var gpuFrame rl.Texture2D
+		world.rain = 0
+		world.timing = meter != nil
+		world.milliseconds = 0
+		if graphics.menu == nil {
+			world.preview = false
+		}
+		// Practice resumes the ordinary flight inside the playback engine.
+		world.viewer = nil
+		world.point = nil
+		world.options = nil
+		world.surfacePreview = graphics.surfacePreview
+		world.pointer = actualPointerActive
+		worldScene := options.FrontEnd
+		if worldScene != nil && worldScene.Screen == ScreenReplay && worldScene.Viewer != nil && worldScene.Viewer.Playback != nil && !worldScene.Viewer.Map {
+			if !worldScene.Viewer.Practice {
+				world.viewer = worldScene
+			}
+			worldScene = worldScene.Viewer.Playback.Engine
+		}
+		if world.session != nil && (worldScene == nil || worldScene.Rendering == nil) {
+			world.unload()
+		}
 		var compositionStart time.Time
 		var sceneRedrawn bool
 		if branding.DeveloperTools && options.Development && options.CaptureDirectory != "" {
 			sceneRedrawn = options.FrontEnd != nil && options.FrontEnd.Screen == ScreenScene && options.FrontEnd.Rendering.Dirty
 			compositionStart = time.Now()
 		}
-		if point.fadeIn && point.before != nil {
+		if options.GPU.OpenGL && world.device != nil && worldScene != nil && worldScene.Screen == ScreenScene && worldScene.fade != nil && worldScene.fade.From != nil && worldScene.fade.Tick < worldScene.fade.LegTicks && worldScene.crash == nil {
+			// The first half contains only the outgoing retained page.
+			rgba = worldScene.applySceneFade(worldScene.fade.From)
+		} else if point.fadeIn && point.beforeGL != nil && world.target != nil {
+			world.target.Compose(point.beforeGL)
+			rl.Viewport(0, 0, int32(rl.GetRenderWidth()), int32(rl.GetRenderHeight()))
+			gpuFrame = rl.Texture2D{ID: world.target.Texture(), Width: world.target.W, Height: world.target.H, Mipmaps: 1, Format: rl.UncompressedR8g8b8a8}
+		} else if point.fadeIn && point.before != nil {
 			rgba = point.before
 		} else if point.open {
-			rgba, err = point.compose(options.FrontEnd)
+			world.point = &point
+			gpuFrame, err = world.frame(worldScene, options.GPU)
+			if err != nil {
+				world.fallback(err)
+				point.beforeGL = nil
+			}
+			if gpuFrame.ID == 0 {
+				rgba, err = point.compose(options.FrontEnd)
+			}
 		} else if graphics.menu != nil {
-			rgba, err = graphics.menu.compose(options.FrontEnd)
+			g := graphics.menu
+			if !g.shortcut {
+				world.options = g
+			}
+			if !world.failed || g.choseRenderer {
+				gpuFrame, err = world.candidate(options.FrontEnd, g.gpu)
+			}
+			if err != nil {
+				failure := err
+				err = nil
+				// An unavailable camera simply returns an empty texture without
+				// error. Compilation/allocation failures abort the transaction.
+				if graphics.restoreRuntime(&options, rl.SetTargetFPS) || g.choseRenderer {
+					logNotice, noticeInk, logNoticeUntil = "OpenGL unavailable. Previous renderer restored.", rl.White, time.Now().Add(6*time.Second)
+					fmt.Printf("GL5 rejected preview: %v\n", failure)
+					if g.shortcut {
+						graphics.menu = nil
+					}
+					g.choseRenderer = false
+					continue
+				}
+				world.fallback(failure)
+			}
+			if !g.shortcut && gpuFrame.ID == 0 {
+				rgba, err = g.compose(options.FrontEnd)
+			} else if gpuFrame.ID == 0 {
+				rgba, err = options.FrontEnd.renderRGBA(false, rgba)
+			}
 		} else if options.FrontEnd != nil {
 			showPointer := actualPointerActive || options.FrontEnd.keyboardHotspot == options.FrontEnd.Screen
-			rgba, err = options.FrontEnd.renderRGBA(showPointer && options.DrawPointer, rgba)
+			gpuFrame, err = world.frame(worldScene, options.GPU)
+			if err != nil {
+				world.fallback(err)
+				logNotice, noticeInk, logNoticeUntil = "OpenGL unavailable. Using software.", rl.White, time.Now().Add(6*time.Second)
+			}
+			if gpuFrame.ID == 0 {
+				rgba, err = options.FrontEnd.renderRGBA(showPointer && options.DrawPointer, rgba)
+			}
 		} else {
 			rgba, err = assetdata.FrameRGBA(o.Frame(actualPointerActive && options.DrawPointer), o.Assets.Palette)
 		}
@@ -676,39 +937,129 @@ func RunOfficeWindow(o *Office, options WindowOptions) error {
 		if options.FrontEnd != nil && options.FrontEnd.Screen == ScreenScene {
 			rl.SetWindowTitle(MainWindowTitle)
 			if branding.DeveloperTools && options.Development && options.CaptureDirectory != "" {
-				sceneTimings = append(sceneTimings, sceneFrameTiming{options.FrontEnd.Rendering.GPS != nil, [2]int{rgba.Rect.Dx(), rgba.Rect.Dy()}, frame, [2]int{int(rl.GetScreenWidth()), int(rl.GetScreenHeight())}, float64(time.Since(compositionStart).Nanoseconds()) / 1e6, float64(rl.GetFrameTime()) * 1000, sceneRedrawn, options.FrontEnd.Rendering.Stats.Primitives, options.FrontEnd.Rendering.Cockpit.CameraMode})
+				size := [2]int{rgba.Rect.Dx(), rgba.Rect.Dy()}
+				if gpuFrame.ID != 0 {
+					size = [2]int{int(gpuFrame.Width), int(gpuFrame.Height)}
+				}
+				sceneTimings = append(sceneTimings, sceneFrameTiming{options.FrontEnd.Rendering.GPS != nil, size, frame, [2]int{int(rl.GetScreenWidth()), int(rl.GetScreenHeight())}, float64(time.Since(compositionStart).Nanoseconds()) / 1e6, float64(rl.GetFrameTime()) * 1000, sceneRedrawn, options.FrontEnd.Rendering.Stats.Primitives, options.FrontEnd.Rendering.Cockpit.CameraMode})
 			}
 		} else {
 			rl.SetWindowTitle(MainWindowTitle)
 		}
-		if int(texture.Width) != rgba.Rect.Dx() || int(texture.Height) != rgba.Rect.Dy() {
-			replacement := rl.LoadTextureFromImage(rl.NewImage(rgba.Pix, int32(rgba.Rect.Dx()), int32(rgba.Rect.Dy()), 1, rl.UncompressedR8g8b8a8))
-			if replacement.ID == 0 {
-				if g := graphics.menu; g != nil && g.draft.runtime != g.original.runtime {
-					g.draft.runtime = g.original.runtime
-					applyDisplay(options.FrontEnd, g.original.runtime)
-					g.dirty = true
-					noticeInk = rl.White
-					logNotice = "Could not allocate the new picture. Previous graphics restored."
-					logNoticeUntil = time.Now().Add(6 * time.Second)
-					continue
-				}
-				return fmt.Errorf("could not upload changed simulation target")
+		if worldScene != nil {
+			worldScene.gpuPresented = gpuFrame.ID != 0
+		}
+
+		if graphics.menu == nil {
+			world.finishPreview()
+		}
+		if audio != nil {
+			gain := world.rain
+			if gpuFrame.ID == 0 || dryAudio {
+				gain = 0
 			}
-			rl.UnloadTexture(texture)
-			texture = replacement
-			rl.SetTextureFilter(texture, rl.FilterPoint)
-		} else {
-			rl.UpdateTexture(texture, rgba)
+			if gain != 0 || lastRain != 0 {
+				preview := graphics.menu != nil && graphics.menu.page == debugWeather && rl.IsWindowFocused() && !rl.IsWindowMinimized()
+				audio.SetRainPreview(gain, preview)
+				lastRain = gain
+			}
+		}
+		if gpuFrame.ID == 0 || !world.timing {
+			if world.device != nil {
+				world.device.ResetClock()
+			}
+		}
+		if gpuFrame.ID == 0 {
+			if opening.ID != 0 {
+				if int(opening.Width) == rgba.Rect.Dx() && int(opening.Height) == rgba.Rect.Dy() {
+					rl.UnloadTexture(texture)
+					texture, opening = opening, rl.Texture2D{}
+				} else if graphics.menu == nil {
+					rl.UnloadTexture(opening)
+					opening = rl.Texture2D{}
+				}
+			}
+			if int(texture.Width) != rgba.Rect.Dx() || int(texture.Height) != rgba.Rect.Dy() {
+				replacement := rl.LoadTextureFromImage(rl.NewImage(rgba.Pix, int32(rgba.Rect.Dx()), int32(rgba.Rect.Dy()), 1, rl.UncompressedR8g8b8a8))
+				if replacement.ID == 0 {
+					if graphics.restoreRuntime(&options, rl.SetTargetFPS) {
+						if graphics.menu.shortcut {
+							graphics.menu = nil
+						}
+						noticeInk = rl.White
+						logNotice = "Could not allocate the new picture. Previous graphics restored."
+						logNoticeUntil = time.Now().Add(6 * time.Second)
+						continue
+					}
+					return fmt.Errorf("could not upload changed simulation target")
+				}
+				if graphics.menu != nil && opening.ID == 0 {
+					opening = texture
+				} else {
+					rl.UnloadTexture(texture)
+				}
+				texture = replacement
+				rl.SetTextureFilter(texture, rl.FilterPoint)
+			} else {
+				rl.UpdateTexture(texture, rgba)
+			}
+		}
+		if graphics.confirmAfterUpload {
+			if graphics.menu.shortcut {
+				g := graphics.menu
+				label := g.gpu.Renderer(g.draft.runtime)
+				if label == configuration.Integer {
+					label += " (Original distances)"
+				}
+				if g.gpu.OpenGL && gpuFrame.ID == 0 {
+					label += " selected (software view)"
+				}
+				logNotice, noticeInk, logNoticeUntil = label+" - temporary", rl.White, time.Now().Add(1500*time.Millisecond)
+			}
+			if msg := graphics.confirm(&options); msg != "" {
+				logNotice, noticeInk, logNoticeUntil = msg, rl.White, time.Now().Add(6*time.Second)
+			}
+		}
+		// EndDrawing charges swap time against the same fractional frame budget.
+		deviceChoice, rate := options.GPU, options.Runtime.PresentationFPS
+		if g := graphics.menu; g != nil {
+			deviceChoice, rate = g.gpu, g.draft.runtime.PresentationFPS
+		}
+		if rate != lastFPS {
+			rl.SetTargetFPS(int32(rate))
+			lastFPS = rate
+		}
+		wantSync := deviceChoice.OpenGL && world.device != nil && !world.failed && deviceChoice.VSync
+		if wantSync != synced {
+			setSwapInterval(wantSync)
+			synced = wantSync
 		}
 		rl.BeginDrawing()
 		rl.ClearBackground(rl.Black)
-		srcRect := rl.Rectangle{Width: float32(texture.Width), Height: float32(texture.Height)}
-		if layout := rasterlayout.FromPixels(int(texture.Width) * int(texture.Height)); layout != nil {
+		display := texture
+		if gpuFrame.ID != 0 {
+			display = gpuFrame
+		}
+		srcRect := rl.Rectangle{Width: float32(display.Width), Height: float32(display.Height)}
+		if layout := rasterlayout.FromPixels(int(display.Width) * int(display.Height)); layout != nil {
 			srcRect.Y = float32(layout.Top)
 			srcRect.Height = float32(layout.PictureHeight)
 		}
-		rl.DrawTexturePro(texture, srcRect, rl.Rectangle{X: float32(viewport.X), Y: float32(viewport.Y), Width: float32(viewport.Width), Height: float32(viewport.Height)}, rl.Vector2{}, 0, rl.White)
+		if gpuFrame.ID != 0 {
+			srcRect.Height = -srcRect.Height
+		}
+		tint := rl.White
+		if gpuFrame.ID != 0 && worldScene != nil && worldScene.fade != nil {
+			f := worldScene.fade
+			amount := f.Tick
+			if f.From != nil {
+				amount -= f.LegTicks
+			}
+			v := uint8(255 * min(f.LegTicks, max(0, amount)) / max(1, f.LegTicks))
+			tint = rl.NewColor(v, v, v, 255)
+		}
+		rl.DrawTexturePro(display, srcRect, rl.Rectangle{X: float32(viewport.X), Y: float32(viewport.Y), Width: float32(viewport.Width), Height: float32(viewport.Height)}, rl.Vector2{}, 0, tint)
+
 		if alpha := point.alpha(); alpha > 0 {
 			rl.DrawRectangle(0, 0, int32(rl.GetScreenWidth()), int32(rl.GetScreenHeight()), rl.NewColor(0, 0, 0, alpha))
 		}
@@ -722,7 +1073,9 @@ func RunOfficeWindow(o *Office, options WindowOptions) error {
 			rl.DrawRectangle(4, int32(y), int32(rl.GetScreenWidth()-8), 72, rl.NewColor(0, 0, 0, 235))
 			drawStartupText(logNotice, 10, y+4, rl.GetScreenWidth()-20, 14, noticeInk)
 		}
-		drawPerformanceOverlay(meter)
+		if meter != nil {
+			drawWorldOverlay(meter, world.sample.text(world.vendor, world.renderer), activeRenderer(options.FrontEnd, gpuFrame.ID != 0 || worldScene != nil && worldScene.crash != nil && worldScene.crash.hardware), world.milliseconds)
+		}
 		if result := shots.capture(screenshotCount); result != "" {
 			logNotice, noticeInk, logNoticeUntil = result, rl.White, time.Now().Add(3*time.Second)
 		}
@@ -771,7 +1124,10 @@ func RunOfficeWindow(o *Office, options WindowOptions) error {
 		}
 		screenKey := ""
 		if options.MenuSmoke || options.StartupSmoke || options.BriefingSmoke || options.PreflightSmoke || options.SceneSmoke {
-			screenKey = fmt.Sprintf("%s-r%d", options.FrontEnd.Screen, options.FrontEnd.Store.State().Revision)
+			screenKey = string(options.FrontEnd.Screen)
+			if store := options.FrontEnd.Store; store != nil {
+				screenKey = fmt.Sprintf("%s-r%d", screenKey, store.State().Revision)
+			}
 			if options.FrontEnd.Screen == ScreenStartup {
 				p := options.FrontEnd.Startup
 				divisor := 100
@@ -988,18 +1344,69 @@ func windowResponseMake(key int32, suppressEnter bool) bool {
 	return !suppressEnter || key != rl.KeyEnter && key != rl.KeyKpEnter
 }
 
-func drawPerformanceOverlay(meter *presentationstats.Meter) {
+func drawPerformanceOverlay(meter *presentationstats.Meter, gpu string) {
 	if meter == nil {
 		return
 	}
-	text := meter.Text
+	drawWorldOverlay(meter, " "+gpu, "UI", 0)
+}
+func activeRenderer(c *FrontEnd, hardware bool) string {
+	if hardware {
+		return "GL"
+	}
+	if c != nil && c.Screen == ScreenReplay && c.Viewer != nil && c.Viewer.Playback != nil {
+		c = c.Viewer.Playback.Engine
+	}
+	if c == nil || c.Screen != ScreenScene || c.Rendering == nil || c.Rendering.GPS != nil {
+		return "UI"
+	}
+	if c.Rendering.Scene.FloatingGeometry {
+		return "FP"
+	}
+	return "INT"
+}
+func drawWorldOverlay(meter *presentationstats.Meter, gpu, active string, ms float64) {
+	fps, cpu, _ := strings.Cut(meter.Text, " | ")
+	timing := ""
+	if ms > 0 && active == "GL" {
+		timing = fmt.Sprintf("%.2fms", ms)
+	}
+	fields := [5]string{active, fps, cpu, "GPU" + gpu, timing}
+	// The raylib font is proportional. Reserve measured cells rather than
+	// padding the whole string with space glyphs that change the layout.
 	w, h := int32(rl.GetScreenWidth()), int32(rl.GetScreenHeight())
 	size := int32(10)
-	if h >= 720 {
+	if h >= 720 && w >= 664 {
 		size = 20
 	}
-	width := rl.MeasureText(text, size) + 8
-	x := max(0, w-width-4)
-	rl.DrawRectangle(x, 4, width, size+6, rl.NewColor(0, 0, 0, 220))
-	rl.DrawText(text, x+4, 7, size, rl.RayWhite)
+	pad := max(int32(2), size/4)
+	widths := [5]int32{}
+	total := 2 * pad
+	for i, s := range [...]string{"MMM", "FPS 8888.8", "CPU 8888%", "GPU* 888%", "888.88ms"} {
+		widths[i] = rl.MeasureText(s, size) + pad
+		total += widths[i]
+	}
+	gap := rl.MeasureText("|", size) + 2*pad
+	total += 4 * gap
+	x := max(int32(0), w-total-4)
+	rl.DrawRectangle(x, 4, total, size+6, rl.NewColor(0, 0, 0, 220))
+	x += pad
+	for i, str := range fields {
+		x += widths[i]
+		rl.DrawText(str, x-rl.MeasureText(str, size), 7, size, rl.RayWhite)
+		if i != 4 {
+			rl.DrawText("|", x+pad, 7, size, rl.RayWhite)
+			x += gap
+		}
+	}
+}
+
+// Raylib's desktop backend changes the current context's swap interval.
+// Drivers and compositors may override this hint.
+func setSwapInterval(on bool) {
+	if on {
+		rl.SetWindowState(rl.FlagVsyncHint)
+	} else {
+		rl.ClearWindowState(rl.FlagVsyncHint)
+	}
 }

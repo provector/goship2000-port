@@ -19,7 +19,7 @@ func (a *Assets) DrawPause(dst []byte, phase uint16, scale int) error {
 		for y := 62; y <= 70; y++ {
 			for x := 156 - half; x <= 163+half; x++ {
 				at := y*320 + x
-				PutLogical(p, at, a.ScenePresentation.ConfirmationRemap[p[at]]+0xe8)
+				RemapLogical(p, at, a.ScenePresentation.ConfirmationRemap, 0xe8)
 			}
 		}
 		return a.Text(p, text, 160-half, 64, byte(0x1a+(phase>>8)&3), 0x12, Full)

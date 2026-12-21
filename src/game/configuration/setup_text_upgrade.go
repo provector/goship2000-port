@@ -13,6 +13,7 @@ func refreshStockText(ui map[string]Text) {
 	var old map[string]Text
 	_ = json.Unmarshal([]byte(q1StockTextJSON), &old)
 	old["amiga_installation"] = Text{Tooltip: "Folder containing the Amiga AGA LHA archive or ADF disks. Defaults to original/ beside the application. Relative paths start at the application folder."}
+	old["maximum_attenuation"] = Text{Label: "Maximum Attenuation", Tooltip: "Maximum strength of atmospheric fading at long distance."}
 	old["speech"] = Text{Label: "Speech"}
 	old["original"] = Text{Label: "Original installation"}
 	old["floating"] = Text{Tooltip: "Unavailable: planned renderer milestone. Original integer rendering remains active."}
@@ -38,14 +39,29 @@ func refreshStockText(ui map[string]Text) {
 	}
 	defaults := DefaultText()
 	upgradeStockText(ui, defaults, map[string]Text{
+		"pattern_motion": {Label: "Mem Pattern", Tooltip: "OpenGL only. Replica uses scanline feedback. Wind variants use mission conditions. Saved for the next OpenGL view."},
+	})
+	upgradeStockText(ui, defaults, map[string]Text{"renderer": {Tooltip: "Integer uses Original range. Floating restores saved grids. OpenGL draws external views and retains software for the cockpit. Alt+O switches during flight."}})
+	upgradeStockText(ui, defaults, map[string]Text{"renderer": {Label: "Renderer", Tooltip: "OpenGL draws the static world in external views. Cockpit and dynamic models still need Software."},
+		"draw_fps_cpu":     {Label: "Draw FPS/CPU/GPU", Tooltip: "Frames per second, game CPU (100% per core), and device utilisation where available."},
+		"legacy_defaults":  {Label: "Load Legacy Defaults", Tooltip: "Preview the Legacy choices for resolution, framerate and floating-point rendering."},
+		"modern_defaults":  {Label: "Load Modern Defaults", Tooltip: "Preview the Modern choices for resolution, framerate and floating-point rendering."},
+		"terrain_distance": {Label: "Terrain Drawing Distance", Tooltip: "Larger grids show more ground and use floating geometry. Higher levels cost more CPU."},
+		"object_distance":  {Label: "Object Drawing Distance", Tooltip: "Full-detail scenery costs CPU. Terrain limits the available object range."},
+	})
+	upgradeStockText(ui, defaults, map[string]Text{
 		"original":           {Tooltip: "Select the folder containing your original game files. SETUP can also find supported Steam installations."},
 		"swap_yaw_roll_axis": {Label: "Swap Yaw/Roll Axis"},
+	})
+	upgradeStockText(ui, defaults, map[string]Text{
+		"floating":     {Choices: map[string]ChoiceText{"on": {Label: "On (Experimental)"}}},
+		"render_scale": {Choices: map[string]ChoiceText{"1024x768": {Label: "1024x768 (Experimental)"}, "1280x1024": {Label: "1280x1024 (Experimental)"}}},
 	})
 	resolution := ui["render_scale"]
 	if resolution.Choices == nil {
 		resolution.Choices = map[string]ChoiceText{}
 	}
-	for key, label := range map[string]string{"1": "320×200", "2": "640×400 (2×)", "800x600": "800×600", "1024x768": "1024×768", "1280x1024": "1280×1024"} {
+	for key, label := range map[string]string{"400x300": "", "1600x1200": "", "1": "320×200", "2": "640×400 (2×)", "800x600": "800×600", "1024x768": "1024×768", "1280x1024": "1280×1024"} {
 		choice := resolution.Choices[key]
 		if choice.Label == "" || choice.Label == label {
 			choice.Label = defaults["render_scale"].Choices[key].Label

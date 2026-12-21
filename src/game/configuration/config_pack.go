@@ -8,11 +8,60 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"gunship2000-assets/game/controllers"
 	"gunship2000-assets/internal/gpsref"
 	"gunship2000-assets/internal/userpack"
 )
+
+// InitializePlayerAt is for ordinary game and SETUP startup only. Finish
+// any legacy pack recovery before changing the settings it verifies.
+func InitializePlayerAt(path, install string) (*Document, error) {
+	d, _, err := InitializeAt(path, install)
+	if err != nil {
+		return nil, err
+	}
+	// Do this only on ordinary startup, after any interrupted pack migration.
+	// A desktop-constrained or manually resized client is not a preference.
+	repairSize := runtime.GOOS == "windows" && !WindowPreset(d.Config.WindowWidth, d.Config.WindowHeight)
+	if repairSize {
+		d.Config.WindowWidth, d.Config.WindowHeight = DefaultWindowWidth, DefaultWindowHeight
+	}
+	if d.Config.ModernDefaultsApplied {
+		if repairSize {
+			if err := d.Save(); err != nil {
+				return nil, fmt.Errorf("recover window preset: %w", err)
+			}
+		}
+		return d, nil
+	}
+
+	// Save the marker with its preferences under the same fingerprint and
+	// atomic pack replacement. A failed write leaves the old pack eligible.
+	c := &d.Config
+	defaults := DefaultConfig()
+	panel := c.ModernLongbow
+	if err := c.ApplyPortPreset("modern"); err != nil {
+		return nil, err
+	}
+	if _, selected := d.raw["modern_longbow"]; selected {
+		c.ModernLongbow = panel
+	}
+	c.SimplifiedFields = defaults.SimplifiedFields
+	c.Atmosphere = defaults.Atmosphere
+	c.Runtime.Distance = defaults.Runtime.Distance
+	c.Runtime.FloatingGeometry = defaults.Runtime.FloatingGeometry
+	if err := c.Runtime.SetResolution(defaults.Runtime.SimulationResolution); err != nil {
+		return nil, err
+	}
+	c.Runtime.SetFramerate(defaults.Runtime.PresentationMode)
+	c.ModernDefaultsApplied = true
+	if err := d.Save(); err != nil {
+		return nil, fmt.Errorf("apply Modern settings: %w", err)
+	}
+	return d, nil
+}
 
 func ensureConfig(path, install string) (*Document, bool, error) {
 	dir := filepath.Dir(path)
@@ -232,6 +281,15 @@ func retireConfigFile(src, dest, hash string) error {
 }
 
 func (d *Document) SaveTogether(ctrl *controllers.Document) error {
+	if runtime.GOOS == "windows" && !WindowPreset(d.Config.WindowWidth, d.Config.WindowHeight) {
+		// Protect writes outside Quick Graphics too. Retain the previous pair
+		// from this document, subject to the same fingerprint check below.
+		var w, h int
+		if json.Unmarshal(d.raw["window_width"], &w) != nil || json.Unmarshal(d.raw["window_height"], &h) != nil || !WindowPreset(w, h) {
+			w, h = DefaultWindowWidth, DefaultWindowHeight
+		}
+		d.Config.WindowWidth, d.Config.WindowHeight = w, h
+	}
 	if e := d.Config.Validate(); e != nil {
 		return e
 	}

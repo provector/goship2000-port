@@ -497,7 +497,7 @@ func recoverGeneration(target string, log io.Writer, rename func(string, string)
 		}
 		_, e = load(target)
 		if e == nil {
-			_, e = assetdata.LogicalResourceProfile(target)
+			e = assetdata.VerifyPreparedProfile(target)
 		}
 		if e != nil {
 			// Preserve both trees, including evidence of the failed activation.

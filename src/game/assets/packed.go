@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 
 	"io"
@@ -16,6 +17,8 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
+const packFormatVersion = 2
+const packProfileName = "recording-resource.sha256"
 const packCatalogName = "packs.json"
 const introChunkBytes = 4 * StartupPixels
 const maxPackedResource = 96 << 20
@@ -49,10 +52,10 @@ type packPart struct {
 	stored int
 }
 type packedStore struct {
-	catalogHash string
-	root        string
-	catalog     packCatalog
-	handles     [3]*os.File
+	profile string
+	root    string
+	catalog packCatalog
+	handles [3]*os.File
 }
 
 func (r *preparedReader) close() {
@@ -122,7 +125,7 @@ func openPacks(root string) (store *packedStore, err error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &packedStore{root: root, catalogHash: Hash(raw)}
+	p := &packedStore{root: root}
 	defer func() {
 		if err != nil {
 			p.close()
@@ -131,7 +134,7 @@ func openPacks(root string) (store *packedStore, err error) {
 	if err = DecodeObject(raw, &p.catalog); err != nil {
 		return nil, fmt.Errorf("pack catalogue: %w", err)
 	}
-	if p.catalog.Version != 1 || len(p.catalog.Files) == 0 || len(p.catalog.Files)+len(p.catalog.Omitted) > 10000 {
+	if p.catalog.Version != packFormatVersion || len(p.catalog.Files) == 0 || len(p.catalog.Files)+len(p.catalog.Omitted) > 10000 {
 		return nil, fmt.Errorf("unsupported or oversized pack catalogue")
 	}
 	entries := map[string]packPart{}
@@ -169,6 +172,22 @@ func openPacks(root string) (store *packedStore, err error) {
 			entries[key] = packPart{offset, int(entry.CompressedSize64)}
 		}
 	}
+	// The profile describes semantic resources. This core-only metadata member
+	// participates in the physical pack digest, never in the logical inventory.
+	key := preparedPacks[0] + "/" + packProfileName
+	part, ok := entries[key]
+	if !ok || part.stored != 2*sha256.Size {
+		return nil, fmt.Errorf("missing or invalid recording resource fingerprint")
+	}
+	var encoded [2 * sha256.Size]byte
+	if _, err := p.handles[0].ReadAt(encoded[:], part.at); err != nil {
+		return nil, err
+	}
+	p.profile = string(encoded[:])
+	if _, err := hex.DecodeString(p.profile); err != nil || strings.ToLower(p.profile) != p.profile {
+		return nil, fmt.Errorf("invalid recording resource fingerprint")
+	}
+	delete(entries, key)
 	for path, item := range p.catalog.Files {
 		if !safePackName(path) || item == nil || item.Pack < 0 || item.Pack >= len(preparedPacks) || item.Size < 0 || item.Size > maxPackedResource || len(item.Chunks) == 0 || len(item.Chunks) > 1024 {
 			return nil, fmt.Errorf("invalid packed resource %s", path)

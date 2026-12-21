@@ -21,20 +21,22 @@ func TestPresetMatchesManualSelections(t *testing.T) {
 			if modern {
 				cfg.Runtime.PresentationMode = "stepped"
 			}
+			cfg.GPU.OpenGL, cfg.GPU.Legacy = false, false
 			cfg.Runtime.FloatingGeometry = !modern
 			cfg.Runtime.PresentationFPS = 37
 			u.open("graphics")
 		}
-		choice, id := 0, "legacy_defaults"
+		key, size, id := "1", "320x200", "legacy_defaults"
 		if modern {
-			choice, id = 1, "modern_defaults"
+			key, size, id = "2", "640x480", "modern_defaults"
 		}
-		manual.activate(settingRow(t, manual, "render_scale"))
-		list := manual.App.GetFocus().(*tview.List)
-		list.SetCurrentItem(choice)
-		list.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, 0), manual.focusForTest)
+		selectResolution(t, manual, key, size)
 		manual.activate(settingRow(t, manual, "presentation"))
-		manual.activate(settingRow(t, manual, "floating"))
+		manual.activate(settingRow(t, manual, "renderer"))
+		if !modern {
+			manual.activate(settingRow(t, manual, "renderer")) // step across the second GL variant
+			manual.activate(settingRow(t, manual, "renderer"))
+		}
 		preset.activate(settingRow(t, preset, id))
 		preset.App.GetFocus().InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, 0), preset.focusForTest)
 		if !reflect.DeepEqual(manual.Doc.Config, preset.Doc.Config) {
@@ -44,3 +46,23 @@ func TestPresetMatchesManualSelections(t *testing.T) {
 }
 
 func (u *UI) focusForTest(p tview.Primitive) { u.App.SetFocus(p) }
+
+func selectResolution(t *testing.T, u *UI, key, size string) {
+	t.Helper()
+	row := settingRow(t, u, "render_scale")
+	u.activate(row)
+	list := u.App.GetFocus().(*tview.List)
+	choices := u.settings[row].Choices
+	for i, k := range choices {
+		if k != key {
+			continue
+		}
+		list.SetCurrentItem(i)
+		list.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, 0), u.focusForTest)
+		if got := u.Doc.Config.Runtime.SimulationResolution; got != size {
+			t.Fatalf("resolution key %q gave %q, want %q", key, got, size)
+		}
+		return
+	}
+	t.Fatalf("resolution key %q absent from %v", key, choices)
+}

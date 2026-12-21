@@ -211,6 +211,7 @@ func (c *FrontEnd) activateReplayControl(n int) error {
 			c.reportDiagnostic("replay", "Cannot rewind this film.", nil)
 			return nil
 		}
+		c.restoreVisibility(pb)
 		next := NewReplayViewer(pb)
 		next.AudioReset = true
 		c.Viewer = next
@@ -502,7 +503,7 @@ func (c *FrontEnd) unpacedReplayPalette() color.Palette {
 			return (world.Palette{RGB6: r.terminalRGB6}).Colours()
 		}
 		if p.PaletteState != nil {
-			return p.PaletteState.Colours()
+			return p.displayColours()
 		}
 		scene := p.Scene
 		scene.Camera = v.presentationCamera(p)
@@ -561,10 +562,7 @@ func (c *FrontEnd) replayFrame(pointer bool) []byte {
 			clear(v.frame)
 		}
 	} else {
-		scene.Camera = v.presentationCamera(p)
-		if scene.FloatingGeometry && p.presentation.mode == "smooth" && p.Flight.State.Terminal == nil {
-			scene.CameraFraction = poseFraction(v.previousCamera.Pose, v.camera.Pose, scene.Camera.Pose, v.previousCamera.Angles, v.camera.Angles, scene.Camera.Angles, v.alpha)
-		}
+		scene, visual := v.displayScene(p)
 		if strings.HasPrefix(scene.World, "EURO") {
 			if len(v.skyMask) != len(v.frame) {
 				v.skyMask = make([]byte, len(v.frame))
@@ -573,75 +571,7 @@ func (c *FrontEnd) replayFrame(pointer bool) []byte {
 		} else {
 			v.skyMask = nil
 		}
-		// Source0:155b..1588 sets center113,82 and the original viewer
-		// viewport2,3..225,163. This is not the full cockpit projection.
-		scene.View = render3d.View{Bounds: render3d.Rect{Left: 2, Top: 3, Right: 225, Bottom: 163}, Center: render3d.Point{X: 113, Y: 82}}
-		// Rebuild the render list locally: the recorded cockpit may omit ownship.
-		scene.Instances = nil
-		ids := map[string]bool{}
-		for _, in := range p.instances {
-			visible := true
-			for _, e := range p.Initialized.Entities {
-				if e.ID == in.ID && e.ID != p.Initialized.PlayerID && (e.Kind == 255 || e.Kind&0x40 != 0 || e.Participation == 0) {
-					visible = false
-					break
-				}
-			}
-			if visible {
-				if p.presentation.mode == "smooth" && p.Flight.State.Terminal == nil {
-					for _, before := range v.previousInstances {
-						if before.ID == in.ID && before.ModelID == in.ModelID {
-							current := in
-							in.Pose = lerpPose(before.Pose, in.Pose, v.alpha)
-							in.Angles = lerpAngles(before.Angles, in.Angles, v.alpha)
-							if scene.FloatingGeometry {
-								retainInstanceFraction(&scene, before, current, in, v.alpha)
-							}
-							p.clearDisplayedCarrierTurn(&scene, &in, v.alpha)
-							break
-						}
-					}
-				}
-				scene.Instances = append(scene.Instances, in)
-				ids[in.ID] = true
-			}
-		}
-		for _, in := range p.Scene.Instances {
-			if !ids[in.ID] {
-				found := false
-				for _, base := range p.instances {
-					if in.ID == base.ID {
-						found = true
-						break
-					}
-				}
-				if !found {
-					scene.Instances = append(scene.Instances, in)
-				}
-			}
-		}
-		// Use the same private rotor/component presentation as the live view.
-		// Playback credit supplies interpolation, never simulation input.
-		parkingFocus := ""
-		if v.Actor >= 0 && v.Actor < len(p.Initialized.Entities) {
-			parkingFocus = p.Initialized.Entities[v.Actor].ID
-		}
-		scene = p.displayAirSupport(scene)
-		scene, _ = p.parkedPresentation(scene, parkingFocus)
-		visual, _ := p.presentationVisual(scene, v.alpha, p.presentation.mode == "smooth" && p.Flight.State.Terminal == nil)
-		if p.Flight.State.Terminal == nil {
-			p.clearDisplayedCarrierWalls(&scene, &visual, v.previousInstances, p.instances, v.alpha)
-		}
-		if v.Actor >= 0 && v.Actor < len(p.Initialized.Entities) {
-			id := p.Initialized.Entities[v.Actor].ID
-			for _, focus := range scene.Instances {
-				if focus.ID == id {
-					scene.Camera = p.Renderer.ObserverCamera(scene, focus)
-					break
-				}
-			}
-		}
-		if _, e := p.Renderer.Draw(scene, &visual, v.frame); e != nil {
+		if _, e := p.drawDisplay(scene, &visual, v.frame); e != nil {
 			c.reportDiagnostic("replay", "Film view unavailable.", nil)
 		}
 	}
@@ -653,102 +583,7 @@ func (c *FrontEnd) replayFrame(pointer bool) []byte {
 		}
 		return v.frame
 	}
-	a := c.Office.Assets.Replay
-	var mapImage []byte
-	if v.Map {
-		routes := p.Flight.Navigation
-		var poses [5]navigation.Point
-		var active [5]bool
-		for i, row := range p.Initialized.FlightRows {
-			if i >= 5 || row < 0 || row >= len(p.Initialized.Entities) {
-				continue
-			}
-			e := p.Initialized.Entities[row]
-			poses[i] = navigation.Point{H0: e.Pose.H0, H1: e.Pose.H1}
-			active[i] = e.Participation != 0
-		}
-		g := navigation.New(&routes, poses, active)
-		for i, row := range p.Initialized.FlightRows {
-			if i < 5 && row >= 0 && row < len(p.Initialized.Entities) {
-				g.Headings[i] = p.Initialized.Entities[row].Pose.Angles[1]
-			}
-		}
-		tmp := make([]byte, 64000)
-		if e := g.Draw(tmp, p.Renderer.Assets.Worlds[p.Scene.World], c.Office.Assets.Cockpit); e == nil {
-			mapImage = tmp
-		}
-	}
-	composeViewer := func(dst []byte) error {
-		if mapImage != nil {
-			for y := 3; y <= 163; y++ {
-				copy(dst[y*320+2:y*320+226], mapImage[y*320+2:y*320+226])
-			}
-		}
-		if len(a.ViewerPanel) == 64000 {
-			for y := 0; y < 200; y++ {
-				for x := 0; x < 320; x++ {
-					if x < 2 || x > 225 || y < 3 || y > 163 {
-						cockpit.PutLogical(dst, y*320+x, a.ViewerPanel[y*320+x])
-					}
-				}
-			}
-		}
-		// Active button state replaces source palette12 only; surrounding artwork stays.
-		selected := 2
-		if v.Stopped {
-			selected = 1
-		} else if v.Next {
-			selected = 3
-		} else if v.Fast {
-			selected = 4
-		}
-		a.ReplaceRegionIndices(dst, selected, 12, 7)
-		// Source3:7a8..7e5 has a separate available-target ink14 carrier.
-		// It is not an additional selected transport or actor button.
-		if !v.Target {
-			target := int(p.Flight.Avionics.Target)
-			if v.Actor > 0 && v.Actor < len(p.Initialized.Entities) && int8(p.Initialized.Entities[v.Actor].ControlRaw[3]) > 0 {
-				target = int(int8(p.Initialized.Entities[v.Actor].ControlRaw[3]))
-			}
-			if target > 0 && target <= len(p.Initialized.Entities) {
-				a.ReplaceRegionIndices(dst, 14, 12, 14)
-			}
-		}
-		if v.Actor >= 0 && v.Actor < 5 {
-			if !v.Target {
-				a.ReplaceRegionIndices(dst, 9+v.Actor, 12, 7)
-			}
-		}
-		if v.Target {
-			a.ReplaceRegionIndices(dst, 14, 12, 7)
-		}
-		if v.Map {
-			a.ReplaceRegionIndices(dst, 15, 12, 7)
-		}
-		if v.Demo {
-			a.ReplaceRegionIndices(dst, 17, 12, 7)
-		}
-		if ca := c.Office.Assets.Cockpit; ca != nil {
-			elapsed := p.Cockpit.MissionCounter
-			_ = ca.Number(dst, a.Styles.ClockMinutes[0], a.Styles.ClockMinutes[1], int16(elapsed/360), a.Styles.ClockStyle)
-			_ = ca.Number(dst, a.Styles.ClockSeconds[0], a.Styles.ClockSeconds[1], int16((elapsed/6)%60), a.Styles.ClockStyle)
-			c.drawReplaySummary(dst)
-			c.drawReplayEvents(dst)
-			c.drawReplayStats(dst)
-			if c.Message != "" {
-				for y := 64; y < 164; y++ {
-					for x := 234; x < 316; x++ {
-						cockpit.PutLogical(dst, y*320+x, 8)
-					}
-				}
-				_ = ca.Text(dst, c.Message, 234, 70, 31, 0x102, cockpit.Rect{234, 64, 315, 163})
-			}
-		}
-		if pointer {
-			a.DrawViewerPointer(dst, v.PointerX, v.PointerY)
-		}
-		return nil
-	}
+	composeViewer := c.viewerLayer(pointer)
 	var owners []byte
 	if !v.Map {
 		owners = v.skyMask
@@ -911,4 +746,186 @@ func (c *FrontEnd) drawReplaySummary(dst []byte) {
 	if summary.Secondary {
 		_ = ca.Text(dst, a.Text["secondary_achieved"], 232, y, 7, 0x0002, clip)
 	}
+}
+
+// Both backends consume the same independent VCR camera and interpolation.
+func (v *ReplayViewer) displayScene(p *RenderingPreview) (render3d.Scene, render3d.VisualState) {
+	scene := p.Scene
+	scene.Camera = v.presentationCamera(p)
+	if scene.FloatingGeometry && p.presentation.mode == "smooth" && p.Flight.State.Terminal == nil {
+		scene.CameraFraction = poseFraction(v.previousCamera.Pose, v.camera.Pose, scene.Camera.Pose, v.previousCamera.Angles, v.camera.Angles, scene.Camera.Angles, v.alpha)
+	}
+	// Source0:155b..1588 sets center113,82 and the original viewer
+	// viewport2,3..225,163. This is not the full cockpit projection.
+	scene.View = render3d.View{Bounds: render3d.Rect{Left: 2, Top: 3, Right: 225, Bottom: 163}, Center: render3d.Point{X: 113, Y: 82}}
+	// Rebuild the render list locally: the recorded cockpit may omit ownship.
+	scene.Instances = nil
+	ids := map[string]bool{}
+	for _, in := range p.instances {
+		visible := true
+		for _, e := range p.Initialized.Entities {
+			if e.ID == in.ID && e.ID != p.Initialized.PlayerID && (e.Kind == 255 || e.Kind&0x40 != 0 || e.Participation == 0) {
+				visible = false
+				break
+			}
+		}
+		if visible {
+			if p.presentation.mode == "smooth" && p.Flight.State.Terminal == nil {
+				for _, before := range v.previousInstances {
+					if before.ID == in.ID && before.ModelID == in.ModelID {
+						current := in
+						in.Pose = lerpPose(before.Pose, in.Pose, v.alpha)
+						in.Angles = lerpAngles(before.Angles, in.Angles, v.alpha)
+						if scene.FloatingGeometry {
+							retainInstanceFraction(&scene, before, current, in, v.alpha)
+						}
+						p.clearDisplayedCarrierTurn(&scene, &in, v.alpha)
+						break
+					}
+				}
+			}
+			scene.Instances = append(scene.Instances, in)
+			ids[in.ID] = true
+		}
+	}
+	for _, in := range p.Scene.Instances {
+		if !ids[in.ID] {
+			found := false
+			for _, base := range p.instances {
+				if in.ID == base.ID {
+					found = true
+					break
+				}
+			}
+			if !found {
+				scene.Instances = append(scene.Instances, in)
+			}
+		}
+	}
+	// Use the same private rotor/component presentation as the live view.
+	// Playback credit supplies interpolation, never simulation input.
+	parkingFocus := ""
+	if v.Actor >= 0 && v.Actor < len(p.Initialized.Entities) {
+		parkingFocus = p.Initialized.Entities[v.Actor].ID
+	}
+	scene = p.displayAirSupport(scene)
+	scene, _ = p.parkedPresentation(scene, parkingFocus)
+	visual, _ := p.presentationVisual(scene, v.alpha, p.presentation.mode == "smooth" && p.Flight.State.Terminal == nil)
+	if p.Flight.State.Terminal == nil {
+		p.clearDisplayedCarrierWalls(&scene, &visual, v.previousInstances, p.instances, v.alpha)
+	}
+	if v.Actor >= 0 && v.Actor < len(p.Initialized.Entities) {
+		id := p.Initialized.Entities[v.Actor].ID
+		for _, focus := range scene.Instances {
+			if focus.ID == id {
+				scene.Camera = p.Renderer.ObserverCamera(scene, focus)
+				break
+			}
+		}
+	}
+
+	return scene, visual
+}
+
+func (c *FrontEnd) viewerLayer(pointer bool) func([]byte) error {
+	v := c.Viewer
+	p := v.Playback.Preview()
+	a := c.Office.Assets.Replay
+	var mapImage []byte
+	if v.Map {
+		routes := p.Flight.Navigation
+		var poses [5]navigation.Point
+		var active [5]bool
+		for i, row := range p.Initialized.FlightRows {
+			if i >= 5 || row < 0 || row >= len(p.Initialized.Entities) {
+				continue
+			}
+			e := p.Initialized.Entities[row]
+			poses[i] = navigation.Point{H0: e.Pose.H0, H1: e.Pose.H1}
+			active[i] = e.Participation != 0
+		}
+		g := navigation.New(&routes, poses, active)
+		for i, row := range p.Initialized.FlightRows {
+			if i < 5 && row >= 0 && row < len(p.Initialized.Entities) {
+				g.Headings[i] = p.Initialized.Entities[row].Pose.Angles[1]
+			}
+		}
+		tmp := make([]byte, 64000)
+		if e := g.Draw(tmp, p.Renderer.Assets.Worlds[p.Scene.World], c.Office.Assets.Cockpit); e == nil {
+			mapImage = tmp
+		}
+	}
+	composeViewer := func(dst []byte) error {
+		if mapImage != nil {
+			for y := 3; y <= 163; y++ {
+				copy(dst[y*320+2:y*320+226], mapImage[y*320+2:y*320+226])
+			}
+		}
+		if len(a.ViewerPanel) == 64000 {
+			for y := 0; y < 200; y++ {
+				for x := 0; x < 320; x++ {
+					if x < 2 || x > 225 || y < 3 || y > 163 {
+						cockpit.PutLogical(dst, y*320+x, a.ViewerPanel[y*320+x])
+					}
+				}
+			}
+		}
+		// Active button state replaces source palette12 only; surrounding artwork stays.
+		selected := 2
+		if v.Stopped {
+			selected = 1
+		} else if v.Next {
+			selected = 3
+		} else if v.Fast {
+			selected = 4
+		}
+		a.ReplaceRegionIndices(dst, selected, 12, 7)
+		// Source3:7a8..7e5 has a separate available-target ink14 carrier.
+		// It is not an additional selected transport or actor button.
+		if !v.Target {
+			target := int(p.Flight.Avionics.Target)
+			if v.Actor > 0 && v.Actor < len(p.Initialized.Entities) && int8(p.Initialized.Entities[v.Actor].ControlRaw[3]) > 0 {
+				target = int(int8(p.Initialized.Entities[v.Actor].ControlRaw[3]))
+			}
+			if target > 0 && target <= len(p.Initialized.Entities) {
+				a.ReplaceRegionIndices(dst, 14, 12, 14)
+			}
+		}
+		if v.Actor >= 0 && v.Actor < 5 {
+			if !v.Target {
+				a.ReplaceRegionIndices(dst, 9+v.Actor, 12, 7)
+			}
+		}
+		if v.Target {
+			a.ReplaceRegionIndices(dst, 14, 12, 7)
+		}
+		if v.Map {
+			a.ReplaceRegionIndices(dst, 15, 12, 7)
+		}
+		if v.Demo {
+			a.ReplaceRegionIndices(dst, 17, 12, 7)
+		}
+		if ca := c.Office.Assets.Cockpit; ca != nil {
+			elapsed := p.Cockpit.MissionCounter
+			_ = ca.Number(dst, a.Styles.ClockMinutes[0], a.Styles.ClockMinutes[1], int16(elapsed/360), a.Styles.ClockStyle)
+			_ = ca.Number(dst, a.Styles.ClockSeconds[0], a.Styles.ClockSeconds[1], int16((elapsed/6)%60), a.Styles.ClockStyle)
+			c.drawReplaySummary(dst)
+			c.drawReplayEvents(dst)
+			c.drawReplayStats(dst)
+			if c.Message != "" {
+				for y := 64; y < 164; y++ {
+					for x := 234; x < 316; x++ {
+						cockpit.PutLogical(dst, y*320+x, 8)
+					}
+				}
+				_ = ca.Text(dst, c.Message, 234, 70, 31, 0x102, cockpit.Rect{234, 64, 315, 163})
+			}
+		}
+		if pointer {
+			a.DrawViewerPointer(dst, v.PointerX, v.PointerY)
+		}
+		return nil
+	}
+
+	return composeViewer
 }

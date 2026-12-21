@@ -70,8 +70,12 @@ func developmentIdentity(assets string) map[string]any {
 
 func writeDevelopmentCheckpoint(directory string, frame int, c *FrontEnd) error {
 	report := map[string]any{"identity": developmentIdentity(c.Office.Assets.Root), "screen": c.Screen,
-		"save_revision": c.Store.State().Revision, "scratch_save": c.Store.Directory,
+
 		"scope": "Own native port; programmatic capture, not physical or original-game validation"}
+	// A recording can own a scene without a writable career.
+	if c.Store != nil {
+		report["save_revision"], report["scratch_save"] = c.Store.State().Revision, c.Store.Directory
+	}
 	if s := c.Mission; s != nil {
 		report["mission"] = s.Data
 		report["page"] = s.Page

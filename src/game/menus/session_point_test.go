@@ -227,6 +227,8 @@ func TestPointDiscardsCombatBranch(t *testing.T) {
 
 func TestPointDiscardsConfirmedWingmanRoute(t *testing.T) {
 	c := mastFixture(t, 0, "pass")
+	// This flight-only fixture omits the debrief owner that initializes saves.
+	c.Mission.remainingSaves = 1
 	jFinishFade(t, c)
 	act := func(a Actions) {
 		t.Helper()
@@ -285,8 +287,12 @@ func useComparedMissionPoint(t *testing.T, c *FrontEnd) {
 		// operations. Its save installs a bookmark but never changes the live engine.
 		finishReference(t, c, nil)
 		c.Rendering.sessionPoint = nil
+		if err := c.savePoint(); err != nil {
+			t.Fatal(err)
+		}
+		return
 	}
-	if err := c.saveOrLoadPoint(); err != nil {
+	if err := c.loadPoint(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -336,7 +342,7 @@ func TestMissionPointContinuationMatchesUninterruptedSortie(t *testing.T) {
 					var ref *pointReconstruction
 					switch mode {
 					case "save only", "snapshot loads":
-						if err := c.saveOrLoadPoint(); err != nil {
+						if err := c.savePoint(); err != nil {
 							t.Fatal(err)
 						}
 					case "reconstruction loads":
@@ -351,7 +357,7 @@ func TestMissionPointContinuationMatchesUninterruptedSortie(t *testing.T) {
 							}
 							if ref != nil {
 								finishReference(t, c, ref)
-							} else if err := c.saveOrLoadPoint(); err != nil {
+							} else if err := c.loadPoint(); err != nil {
 								t.Fatal(err)
 							}
 						}
@@ -428,11 +434,11 @@ func TestMissionPointFailuresPreserveOwners(t *testing.T) {
 	rec := live.filmRecorder
 	// Mismatched result target alias cannot be safely captured.
 	live.ResultTargets = nil
-	if err := c.saveOrLoadPoint(); err == nil || live.sessionPoint != nil || live.filmRecorder != rec {
+	if err := c.savePoint(); err == nil || live.sessionPoint != nil || live.filmRecorder != rec {
 		t.Fatal("inconsistent capture published")
 	}
 	live.ResultTargets = live.Initialized.Targets
-	if err := c.saveOrLoadPoint(); err != nil {
+	if err := c.savePoint(); err != nil {
 		t.Fatal(err)
 	}
 	mark := live.sessionPoint
@@ -446,14 +452,14 @@ func TestMissionPointFailuresPreserveOwners(t *testing.T) {
 	old := mark.scene.Initialized.RandomState
 	mark.scene.Initialized.RandomState++
 	count := rec.Spool.Count()
-	if err := c.saveOrLoadPoint(); err == nil || c.Rendering != live || rec.Spool.Count() != count {
+	if err := c.loadPoint(); err == nil || c.Rendering != live || rec.Spool.Count() != count {
 		t.Fatal("invalid snapshot replaced continuation")
 	}
 	mark.scene.Initialized.RandomState = old
 	if err := rec.Spool.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.saveOrLoadPoint(); err == nil || c.Rendering != live || live.sessionPoint != mark || rec.Spool.Count() != count || compareFilmCheckpoint(before, live.FilmCheckpoint()) != "" {
+	if err := c.loadPoint(); err == nil || c.Rendering != live || live.sessionPoint != mark || rec.Spool.Count() != count || compareFilmCheckpoint(before, live.FilmCheckpoint()) != "" {
 		t.Fatal("unavailable writer replaced continuation")
 	}
 	if group := compareFilmCheckpoint(mark.checkpoint, mark.scene.FilmCheckpoint()); group != "" {

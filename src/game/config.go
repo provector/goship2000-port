@@ -51,5 +51,8 @@ func loadApplicationAt(dir, data, assets string) (ApplicationPaths, error) {
 	if e != nil {
 		return ApplicationPaths{}, e
 	}
-	return ApplicationPaths{p.RecordingLimit, data, p.Original, p.Assets, p.Saves, dir, p.AssetsOrigin, AppConfig(p.Config)}, nil
+	return applicationPaths(p, data), nil
+}
+func applicationPaths(p configuration.Paths, data string) ApplicationPaths {
+	return ApplicationPaths{p.RecordingLimit, data, p.Original, p.Assets, p.Saves, p.Directory, p.AssetsOrigin, AppConfig(p.Config)}
 }

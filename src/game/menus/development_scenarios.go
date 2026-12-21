@@ -63,6 +63,14 @@ type developmentScenarioProfile struct {
 	kind     int
 }
 
+// Supplied flights are created only by the devtools build. They share the
+// existing scratch-pilot, mission preparation and launch path.
+type suppliedFlight struct {
+	profile developmentScenarioProfile
+	prepare func(*FrontEnd) error
+	start   func(*FrontEnd, *DevelopmentScenario) error
+}
+
 // DevelopmentScenarioNames is the deliberately small named fixture domain. The
 // normal application dispatcher never accepts these names or calls this setup.
 var DevelopmentScenarioNames = append([]string{"o-clean-flight", "o-clean-campaign", "o-short-flight", "o-short-campaign", "o-combat", "o-cargo", "o-terminal", "pickup", "rescue", "delivery", "recon", "pickup-return", "farp", "return", "damage", "crash", "power-loss", "damaged-return", "unsafe-contact", "flight-return", "crew-choice", "outcome-rescue", "outcome-mia", "campaign-return", "campaign-win"}, append(N5DevelopmentScenarioNames, N6DevelopmentScenarioNames...)...)
@@ -121,6 +129,10 @@ func developmentProfile(name string) (developmentScenarioProfile, bool) {
 // settings/APU and initialization controllers. Only labelled approach/history
 // adjustments are supplied; completion and service run after ordinary resume.
 func (c *FrontEnd) ConfigureDevelopmentScenario(name string) (*DevelopmentScenario, error) {
+	return c.configureDevelopmentScenario(name, nil)
+}
+
+func (c *FrontEnd) configureDevelopmentScenario(name string, supplied *suppliedFlight) (*DevelopmentScenario, error) {
 	requestedName := name
 	_, cleanFilm := oFilmScenarioBase[name]
 	if base, ok := oFilmScenarioBase[name]; ok {
@@ -132,6 +144,10 @@ func (c *FrontEnd) ConfigureDevelopmentScenario(name string) (*DevelopmentScenar
 	plan, n5 := n5DevelopmentPlan(name)
 	baseName := developmentScenarioBase(name)
 	profile, ok := developmentProfile(name)
+	airborne := supplied != nil
+	if airborne {
+		profile, ok = supplied.profile, true
+	}
 	if !ok {
 		return nil, fmt.Errorf("unknown development scenario %q; choose %v", name, DevelopmentScenarioNames)
 	}
@@ -144,6 +160,10 @@ func (c *FrontEnd) ConfigureDevelopmentScenario(name string) (*DevelopmentScenar
 		return nil, fmt.Errorf("development scenario has no disposable pilot")
 	}
 	pilot.Name, pilot.Rank, pilot.MissionType, pilot.Theatre = "Test Pilot Name", profile.rank, profile.mission, profile.theatre
+	if airborne {
+		pilot.LegacyRaw[0x5b] = 0xff // No previous world excluded on the fresh pilot.
+		c.FilmDirectory = ""
+	}
 	if profile.mission == gamestate.MissionFlight || profile.mission == gamestate.MissionCampaign || n5 && !p3FirstCommissionScenario(name) {
 		var err error
 		pilot.SquadronPilots, err = gamestate.InitializeSquadron(pilot, next.Slots[:], c.Office.Assets.Missions.Preflight.SquadronNames, rand.New(rand.NewSource(42)).Intn)
@@ -186,6 +206,10 @@ func (c *FrontEnd) ConfigureDevelopmentScenario(name string) (*DevelopmentScenar
 	if err := c.enterMission(); err != nil {
 		return nil, err
 	}
+	if supplied != nil {
+		// Supplied inspections have their own prescribed environmental inputs.
+		c.Mission.View.forecast = weatherProfile{}
+	}
 	if baseName == "campaign-win" && c.Mission.CampaignDraft != nil {
 		// Controlled history consumer fixture; no result/objective/award is supplied.
 		c.Mission.CampaignDraft.TargetCounter = 1
@@ -202,6 +226,10 @@ func (c *FrontEnd) ConfigureDevelopmentScenario(name string) (*DevelopmentScenar
 	}
 	if c.Screen != ScreenBriefing || c.Mission == nil {
 		return nil, fmt.Errorf("scenario preparation stayed on %s: %s", c.Screen, c.Message)
+	}
+	if name == "gl2-armorer" && supplied != nil {
+		m := c.Mission.Data
+		return &DevelopmentScenario{Name: name, Stage: "briefing", Seed: profile.seed, ScratchSave: c.Store.Directory, MissionType: profile.mission, Theatre: profile.theatre, World: m.SourceWorld.TerrainName, Scenario: m.Scenario, ObjectSHA256: m.ObjectHash}, nil
 	}
 	if name == "mia-objective-recovery" {
 		other, err := gamestate.NewPilot()
@@ -319,6 +347,16 @@ func (c *FrontEnd) ConfigureDevelopmentScenario(name string) (*DevelopmentScenar
 		c.Mission.Settings.EnemyQuality = 2
 		c.Mission.SettingsChanged = true
 	}
+	if airborne {
+		if err := supplied.prepare(c); err != nil {
+			return nil, err
+		}
+		if supplied.start == nil {
+			// Keep the accepted default loadout but leave the player at the
+			// ordinary briefing. No clock ticks or airborne shortcuts.
+			return &DevelopmentScenario{Name: name, Stage: "briefing", Seed: profile.seed, ScratchSave: c.Store.Directory, MissionType: profile.mission, Theatre: profile.theatre, World: c.Mission.Data.SourceWorld.TerrainName, Scenario: c.Mission.Data.Scenario, ObjectSHA256: c.Mission.Data.ObjectHash}, nil
+		}
+	}
 	if name == "fuel-empty" {
 		if requestedName == "n6-safe-unpowered" || requestedName == "n6-unsafe-contact" {
 			c.Mission.Settings.Landings = 1
@@ -362,6 +400,9 @@ func (c *FrontEnd) ConfigureDevelopmentScenario(name string) (*DevelopmentScenar
 		meta.ResultBoundary = "Source finalizer/normalizer and bounded player/Flight/Campaign results; final acknowledgement commits once"
 	}
 	c.DevelopmentScenario = meta
+	if airborne {
+		return meta, supplied.start(c, meta)
+	}
 	if cleanFilm {
 		// This variant supplies an established profile/seed through preparation only.
 		// Keep the real initialized flight unchanged: a clean-launch film must not

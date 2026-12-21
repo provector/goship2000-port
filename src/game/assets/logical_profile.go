@@ -10,7 +10,6 @@ import (
 	"path"
 	"sort"
 	"strings"
-	"sync"
 )
 
 // LogicalResourceProfileVersion pins the canonicalization as well as the full
@@ -61,14 +60,18 @@ const LogicalPreparation33 = "e19ce505e1d1ab71f9d2f7b7d206bc8ee1e5cac0f1a7169814
 
 const LogicalPreparation34 = "bab62032ddbbbd781f402a7500689778e8c8c9785b98520b9f42095a91eced6e"
 
-// A process can reuse decoded validation only after opening and hashing every pack
-// and checking the exact manifest and catalogue of a previously verified generation.
-var verifiedGeneration struct {
-	sync.Mutex
-	key, profile string
+func LogicalResourceProfile(root string) (string, error) {
+	return logicalResourceProfile(root, false)
 }
 
-func LogicalResourceProfile(root string) (string, error) {
+// VerifyPreparedProfile independently checks the generated contents before
+// publication, recovery or retirement, when trusting metadata alone is insufficient.
+func VerifyPreparedProfile(root string) error {
+	_, err := logicalResourceProfile(root, true)
+	return err
+}
+
+func logicalResourceProfile(root string, verify bool) (string, error) {
 	r, e := newPreparedReader(root)
 	if e != nil {
 		return "", e
@@ -86,13 +89,8 @@ func LogicalResourceProfile(root string) (string, error) {
 		return "", fmt.Errorf("unsupported logical resource preparation/profile")
 	}
 	if r.packs != nil {
-		cacheKey := Hash(raw) + r.packs.catalogHash
-		verifiedGeneration.Lock()
-		match := cacheKey == verifiedGeneration.key
-		cached := verifiedGeneration.profile
-		verifiedGeneration.Unlock()
-		if match {
-			return cached, nil
+		if !verify {
+			return r.packs.profile, nil
 		}
 		var profile string
 		if m.PreparationVersion == PreparationVersion {
@@ -108,9 +106,9 @@ func LogicalResourceProfile(root string) (string, error) {
 		if e != nil {
 			return "", e
 		}
-		verifiedGeneration.Lock()
-		verifiedGeneration.key, verifiedGeneration.profile = cacheKey, profile
-		verifiedGeneration.Unlock()
+		if profile != r.packs.profile {
+			return "", fmt.Errorf("recording fingerprint differs from prepared resources")
+		}
 		return profile, nil
 	}
 	if m.PreparationVersion == PreparationVersion {

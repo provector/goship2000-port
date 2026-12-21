@@ -41,9 +41,17 @@ func TestPackedConfigMigrationAndIndependentWrites(t *testing.T) {
 	}); e != nil {
 		t.Fatal(e)
 	}
+	c.Config.AxisButtonThreshold = 71
 	d.Config.ReplayMaxMiB = 321
 	if e = d.SaveTogether(c); e != nil {
 		t.Fatal(e)
+	}
+	reopened, err := controllers.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reopened.Config.AxisButtonThreshold != 71 {
+		t.Fatal("combined save lost controller change")
 	}
 	other.Config.ReplayMaxMiB = 15
 	if e = other.Save(); e == nil {

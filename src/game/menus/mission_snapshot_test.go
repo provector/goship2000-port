@@ -1,12 +1,16 @@
 package menus
 
 import (
+	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"gunship2000-assets/game/assets"
 	"gunship2000-assets/game/flightcontrol"
+	"gunship2000-assets/game/sounds"
 )
 
 // Check private fields too. A new pointer on the captured graph must either be
@@ -71,7 +75,7 @@ func checkPointOwnership(t *testing.T, source, copied reflect.Value, path string
 
 func TestSnapshotRemainsIndependentAcrossBranches(t *testing.T) {
 	c := developmentScenarioController(t, "o-combat")
-	if err := c.saveOrLoadPoint(); err != nil {
+	if err := c.savePoint(); err != nil {
 		t.Fatal(err)
 	}
 	mark := c.Rendering.sessionPoint
@@ -94,7 +98,7 @@ func TestSnapshotRemainsIndependentAcrossBranches(t *testing.T) {
 		if diff := compareFilmCheckpoint(mark.checkpoint, s.FilmCheckpoint()); diff != "" {
 			t.Fatal("mutating branch touched saved state", diff)
 		}
-		if err := c.saveOrLoadPoint(); err != nil {
+		if err := c.loadPoint(); err != nil {
 			t.Fatal(err)
 		}
 		if diff := compareFilmCheckpoint(mark.checkpoint, c.Rendering.FilmCheckpoint()); diff != "" {
@@ -201,7 +205,7 @@ func TestLoadedPointRetainsFuelReceiptAndCollectiveOwnership(t *testing.T) {
 	if !c.Rendering.Flight.collectiveOwner.Keyboard {
 		t.Fatal("fixture lacks keyboard ownership")
 	}
-	if err := c.saveOrLoadPoint(); err != nil {
+	if err := c.savePoint(); err != nil {
 		t.Fatal(err)
 	}
 	fuel := c.Mission.ResultLaunch.fuel
@@ -216,7 +220,7 @@ func TestLoadedPointRetainsFuelReceiptAndCollectiveOwnership(t *testing.T) {
 			t.Fatal("branch did not advance fuel receipts")
 		}
 		now += 2 * time.Minute // physical clock advances while no simulation input is admitted
-		if err := c.saveOrLoadPoint(); err != nil {
+		if err := c.loadPoint(); err != nil {
 			t.Fatal(err)
 		}
 		if fuel != c.Mission.ResultLaunch.fuel {
@@ -231,4 +235,55 @@ func TestLoadedPointRetainsFuelReceiptAndCollectiveOwnership(t *testing.T) {
 	}
 	endFilm(t, c)
 	verifyFilm(t, c)
+}
+
+func TestSnapshotSourceScratch(t *testing.T) {
+	pack := os.Getenv("GOSHIP_AMIGA_REFERENCE_PACK")
+	if pack == "" {
+		t.Skip("requires prepared Amiga audio")
+	}
+	prefs := sounds.DefaultAudioPreferences()
+	prefs.FormationAmbience = true
+	player, err := sounds.NewAudioPlayer(&assets.AudioAssets{AmigaAudioPath: pack}, prefs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer player.Stop()
+	c := developmentScenarioController(t, "flight-return")
+	update := func() []sounds.FlightSource {
+		c.Rendering.updateFlightSources(player, sounds.FlightListener{})
+		return c.Rendering.Flight.effectSources
+	}
+	defer c.AbandonFilmRecording()
+	live := update()
+	if len(live) == 0 {
+		t.Fatal("fixture has no sources")
+	}
+	want := slices.Clone(live)
+	if err := c.savePoint(); err != nil {
+		t.Fatal(err)
+	}
+	mark := c.Rendering.sessionPoint
+	for range 2 {
+		live[0].Owner++
+		if mark.scene.Flight.effectSources != nil {
+			t.Fatal("snapshot retained live audio source scratch")
+		}
+		if got := update(); &got[0] != &live[0] || !slices.Equal(got, want) {
+			t.Fatal("live refresh did not reuse scratch")
+		}
+		if err := c.loadPoint(); err != nil {
+			t.Fatal(err)
+		}
+		if c.Rendering.Flight.effectSources != nil {
+			t.Fatal("restored stale audio sources")
+		}
+		live = update()
+		if !slices.Equal(live, want) {
+			t.Fatal("restored source identity changed")
+		}
+		if diff := compareFilmCheckpoint(mark.checkpoint, c.Rendering.FilmCheckpoint()); diff != "" {
+			t.Fatal(diff)
+		}
+	}
 }

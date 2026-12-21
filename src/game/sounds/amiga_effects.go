@@ -123,6 +123,9 @@ func newAmigaEffects(bank *amigaaudio.Prepared, ordinary bool) (*amigaEffects, e
 func (p *AudioPlayer) effectsReadyLocked() bool {
 	return p.fx != nil && p.prefs.Editions.Effects == configuration.EditionAmiga
 }
+func (p *AudioPlayer) menuEffectsReadyLocked() bool {
+	return p.fx != nil && p.prefs.Editions.MenuSource() == configuration.EditionAmiga
+}
 func (p *AudioPlayer) effectsAudibleLocked() bool {
 	return p.effectsEnabled && !p.effectsPaused && !p.deviceKnownUnavailable && !p.closed
 }
@@ -207,7 +210,7 @@ func (f *amigaEffects) start(v effectVoice) bool {
 }
 
 func (p *AudioPlayer) playFrontEffectLocked(program int) bool {
-	if !p.effectsReadyLocked() || program < 0 || program >= 8 {
+	if !p.menuEffectsReadyLocked() || program < 0 || program >= 8 {
 		return false
 	}
 	if p.effectsAudibleLocked() {
@@ -222,7 +225,7 @@ func (p *AudioPlayer) playFrontEffectLocked(program int) bool {
 func (p *AudioPlayer) PlayIntroEffect(program, delayFrames int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if (program != 25 && program != 45) || !p.effectsReadyLocked() || !p.effectsAudibleLocked() {
+	if (program != 25 && program != 45) || !p.menuEffectsReadyLocked() || !p.effectsAudibleLocked() {
 		return
 	}
 	f := p.fx
@@ -298,9 +301,11 @@ func (p *AudioPlayer) flightEffectLocked(row, owner, period, left, right, priori
 				v.left, v.right, v.period, v.releasing = left, right, period, false
 				return true
 			}
-			if v.row == row && (row == 31 || row == 32) {
+			// Row 21 already repeats its waveform for one timed burst.
+			// Like a warning, let it finish without retriggering its timer.
+			if v.row == row && (row == 21 || row == 31 || row == 32) {
 				return true
-			} // warning still playing
+			}
 			f.remove(i)
 			break
 		}

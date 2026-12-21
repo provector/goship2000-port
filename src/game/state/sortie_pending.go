@@ -56,6 +56,7 @@ type PendingSortie struct {
 	ResultSHA256      string                  `json:"result_sha256,omitempty"`
 	CommissionChoice  *bool                   `json:"commission_choice,omitempty"`
 	CrewChoices       *SortieCrewChoices      `json:"crew_choices,omitempty"`
+	CareerSaveRewards bool                    `json:"career_save_rewards,omitempty"`
 	CommittedPilot    string                  `json:"committed_pilot_sha256,omitempty"`
 	CommittedRecovery string                  `json:"committed_recovered_pilot_sha256,omitempty"`
 	RecoveryOutcome   *MissionRecoveryOutcome `json:"recovery_outcome,omitempty"`
@@ -168,7 +169,7 @@ func validateSortieDocument(doc *sortieDocument) error {
 	}
 	switch doc.Phase {
 	case SortieActive, SortieUnsupported:
-		if doc.Proposal != nil || doc.ResultSHA256 != "" || doc.CommissionChoice != nil || doc.CrewChoices != nil || doc.CommittedPilot != "" || doc.CommittedRecovery != "" {
+		if doc.Proposal != nil || doc.ResultSHA256 != "" || doc.CommissionChoice != nil || doc.CrewChoices != nil || doc.CareerSaveRewards || doc.CommittedPilot != "" || doc.CommittedRecovery != "" {
 			return fmt.Errorf("unfinished/unsupported sortie contains fabricated result state")
 		}
 		if doc.Phase == SortieActive && doc.UnsupportedReason != "" || doc.Phase == SortieUnsupported && (strings.TrimSpace(doc.UnsupportedReason) == "" || len(doc.UnsupportedReason) > 2048) {
@@ -218,7 +219,7 @@ func validateSortieDocument(doc *sortieDocument) error {
 			return err
 		}
 		if doc.Phase == SortiePending {
-			if doc.CommittedPilot != "" || doc.CommittedRecovery != "" {
+			if doc.CareerSaveRewards || doc.CommittedPilot != "" || doc.CommittedRecovery != "" {
 				return fmt.Errorf("pending result incorrectly claims a career commit")
 			}
 		} else {
@@ -230,8 +231,7 @@ func validateSortieDocument(doc *sortieDocument) error {
 			if err != nil {
 				return err
 			}
-			raw, err := assetdata.JsonBytes(pilotDocument{pilotSchemaVersion, pilot})
-			if err != nil || assetdata.Hash(raw) != doc.CommittedPilot {
+			if !matchesCommittedPilot(doc, pilot) {
 				return fmt.Errorf("committed result pilot digest mismatch")
 			}
 			if recovered := doc.Proposal.RecoveredPilot; recovered != nil && doc.Start.ProposalVersion < SafeSortieProposalVersion {
@@ -247,6 +247,29 @@ func validateSortieDocument(doc *sortieDocument) error {
 		return fmt.Errorf("unknown sortie record phase %q", doc.Phase)
 	}
 	return validateRecoveryOutcome(doc)
+}
+
+func matchesCommittedPilot(doc *sortieDocument, pilot *Pilot) bool {
+	matches := func(p *Pilot) bool {
+		raw, err := assetdata.JsonBytes(pilotDocument{pilotSchemaVersion, p})
+		return err == nil && assetdata.Hash(raw) == doc.CommittedPilot
+	}
+	if !doc.CareerSaveRewards {
+		return matches(pilot)
+	}
+	rewarded := *pilot
+	applyCareerSaveRewards(doc, &rewarded, true)
+	if matches(&rewarded) {
+		return true
+	}
+	// W6.7 commits before wings recognition used the rank-only default.
+	// Keep accepting their exact digest for pilots with a legacy allowance.
+	if doc.Proposal.PilotBefore.MissionSaveAllowance != nil {
+		return false
+	}
+	rewarded = *pilot
+	applyCareerSaveRewards(doc, &rewarded, false)
+	return matches(&rewarded)
 }
 
 func decodeSortieRecord(raw []byte, id string) (*sortieDocument, error) {
@@ -694,6 +717,7 @@ func (s *SaveStore) commitSortieLocked(id string, preserve map[string][]byte) er
 	if err != nil {
 		return err
 	}
+	doc.CareerSaveRewards = applyCareerSaveRewards(doc, pilot, true)
 	next := s.State()
 	for i, old := range next.Slots {
 		if old != nil && old.ID == doc.Start.PilotID {

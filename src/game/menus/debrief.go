@@ -7,6 +7,7 @@ import (
 	"gunship2000-assets/game/diagnostics"
 	"gunship2000-assets/game/replay"
 	gamestate "gunship2000-assets/game/state"
+	"image"
 	"image/color"
 	"log/slog"
 	"strings"
@@ -179,10 +180,13 @@ func (c *FrontEnd) handleDebrief(a Actions) error {
 	switch v.Page {
 	case "commander":
 		if p.Commission {
-			if !a.Cancel && !a.Selector1 && !a.Enter {
+			// Menu Enter also sets Selector2. Only an independent second
+			// selector press should override Enter and refuse the offer.
+			refuse := a.Cancel || (a.Selector2 && (!a.Enter || a.rightSelectorPressed))
+			if !refuse && !a.Selector1 && !a.Enter {
 				return nil
 			}
-			accept := !a.Cancel
+			accept := !refuse
 			if err := c.Store.SetSortieCommission(v.Pending.Start.ID, accept); err != nil {
 				return err
 			}
@@ -300,15 +304,6 @@ func (c *FrontEnd) feedbackPresentation() (string, string) {
 	pCopy.Result = c.selectedDebriefResult()
 	p := &pCopy
 	flags := p.Score.NormalizedFlags
-	retirement := ""
-	if v.Pilot.Status == gamestate.StatusRetired {
-		retirement = "loss"
-		if v.Pilot.Rank.Raw() == 11 {
-			retirement = "rank"
-		} else if p.ServiceRetirement(v.Pilot) {
-			retirement = "service"
-		}
-	}
 	friendly := 0
 	for i, value := range p.Facts.ObjectValues {
 		if value < 0 && (p.Facts.ObjectCredits[i/2]>>uint((i&1)*4))&15 == 1 {
@@ -324,7 +319,20 @@ func (c *FrontEnd) feedbackPresentation() (string, string) {
 	if p.Result != nil && p.Result.Campaign != nil {
 		warning = p.Success && p.Facts.MissionType == gamestate.MissionCampaign && p.Result.Campaign.Quality < 30
 	}
-	return c.Office.Assets.Debrief.FeedbackPage(assetdata.DebriefFeedbackInput{Success: p.Success, FollowerLost: lost, MissingObjectives: flags&3 != 3, NotReturned: flags&0x80 == 0, FriendlyCreditCount: friendly, Retirement: retirement, Variant: v.Variant, Variants: variants, CampaignWarning: warning})
+	return c.Office.Assets.Debrief.FeedbackPage(assetdata.DebriefFeedbackInput{Success: p.Success, FollowerLost: lost, MissingObjectives: flags&3 != 3, NotReturned: flags&0x80 == 0, FriendlyCreditCount: friendly, Retirement: v.feedbackRetirement(), Variant: v.Variant, Variants: variants, CampaignWarning: warning})
+}
+
+func (v *DebriefView) feedbackRetirement() string {
+	if v.Pilot.Status != gamestate.StatusRetired {
+		return ""
+	}
+	if v.Pilot.Rank == gamestate.RankBrigadierGeneral {
+		return "rank"
+	}
+	if v.Pending.Proposal.ServiceRetirement(v.Pilot) {
+		return "service"
+	}
+	return "loss"
 }
 
 func (c *FrontEnd) jumpPresentation() (assetdata.DebriefJumpInput, [8]bool, int, int) {
@@ -404,7 +412,7 @@ func debriefBaselines(count, advance int) ([]int, int) {
 	return ys, y
 }
 
-func (c *FrontEnd) drawDebriefBody(frame []byte, text string, x, width, style int) {
+func (c *FrontEnd) drawDebriefBody(frame []byte, text string, x, width, style int) image.Rectangle {
 	font := c.Menus.Fonts[3]
 	lines := debriefWrap(font, text, width)
 	ys, height := debriefBaselines(len(lines), font.Metrics.Height+font.Metrics.Extra)
@@ -436,9 +444,15 @@ func (c *FrontEnd) drawDebriefBody(frame []byte, text string, x, width, style in
 			copy(frame[dy*320+x+4:dy*320+x+4+width], bank[row*320:row*320+width])
 		}
 	}
+	return image.Rect(x, 166-height, x+panelWidth, 182).Intersect(image.Rect(0, 0, 320, 200))
 }
 
 func (c *FrontEnd) debriefFrame() []byte {
+	return c.drawDebrief(nil)
+}
+
+// A supplied panel rectangle requests just the indexed feedback UI for an RGB background.
+func (c *FrontEnd) drawDebrief(panel *image.Rectangle) []byte {
 	v := c.Debrief
 	if v == nil {
 		return c.background("MEMO.PIC")
@@ -463,9 +477,14 @@ func (c *FrontEnd) debriefFrame() []byte {
 	if v.Page == "jump" && v.Pilot.Statistics.AwardCounts[0] != p.PilotBefore.Statistics.AwardCounts[0] {
 		background = "JUMPCMOH.PIC"
 	}
-	frame := append([]byte(nil), a.Images[background]...)
-	if len(frame) != 64000 {
-		return make([]byte, 64000)
+	var frame []byte
+	if panel != nil {
+		frame = make([]byte, 64000)
+	} else {
+		frame = append([]byte(nil), a.Images[background]...)
+		if len(frame) != 64000 {
+			return make([]byte, 64000)
+		}
 	}
 	text, prompt := "", a.Text[0x525a]
 	x, width, style := 16, 280, 0
@@ -479,7 +498,7 @@ func (c *FrontEnd) debriefFrame() []byte {
 		}
 		prompt = a.Text[0x4d52]
 		if p.Commission {
-			prompt = a.Text[0x4d6b]
+			prompt = "SELECTOR #1 / ENTER to Accept   SELECTOR #2 / ESC to Refuse"
 		}
 	} else if v.Page == "jump" {
 		in, medals, oldRank, newRank := c.jumpPresentation()
@@ -527,7 +546,7 @@ func (c *FrontEnd) debriefFrame() []byte {
 		x, width, style = 6, 112, 4
 	} else {
 		selector, scenery := c.feedbackScenerySelector()
-		if scenery && len(scene.Areas) > 1 {
+		if panel == nil && scenery && len(scene.Areas) > 1 {
 			r := scene.Areas[1].Rectangle
 			_ = a.Lori(frame, v.Scene, 0, selector, r[0], r[1])
 		}
@@ -538,7 +557,10 @@ func (c *FrontEnd) debriefFrame() []byte {
 		style = 0
 	}
 	if text != "" {
-		c.drawDebriefBody(frame, text, x, width, style)
+		bounds := c.drawDebriefBody(frame, text, x, width, style)
+		if panel != nil {
+			*panel = bounds
+		}
 	}
 	assetdata.DrawBottomTooltip(frame, c.Menus.Fonts[3], prompt, 7)
 	return frame

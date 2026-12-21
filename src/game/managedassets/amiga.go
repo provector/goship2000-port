@@ -30,6 +30,15 @@ func EnsureWithOptionalAudio(paths configuration.Paths, data string, rebuild boo
 		pc.Audio.AmigaMusicPath = filepath.Join(data, amigamusic.PackName)
 	}
 	target := filepath.Join(data, amigaaudio.PackName)
+	defer func() {
+		if _, err := os.Lstat(filepath.Join(data, amigamusic.PackName)); errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		if err := amigamusic.ExportUnused(data); err != nil {
+			diagnostics.Warn("assets", "Optional Amiga music extra", "error", err)
+			fmt.Fprintf(log, "Optional Amiga music extra: %v\n", err)
+		}
+	}()
 	music := func(source *amigaaudio.Prepared, force bool) error {
 		built, err := amigamusic.Ensure(source, filepath.Join(data, amigamusic.PackName), force, func(done, total int) {
 			if services.Progress != nil {

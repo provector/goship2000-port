@@ -7,6 +7,36 @@ import (
 	"strings"
 )
 
+// PILOT.PIC has portraits 0..33. The last two cells contain decoration.
+const pilotPortraitCount = 34
+
+func (p *Pilot) PortraitAlternatives() []int {
+	if len(p.SquadronPilots) == 0 && len(p.LegacyRaw) == 0 {
+		return pilotPortraitAlternatives(p.CareerPortrait, nil)
+	}
+	squadron, err := squadronFromPilot(p)
+	if err != nil {
+		return nil
+	}
+	return pilotPortraitAlternatives(p.CareerPortrait, squadron)
+}
+
+func pilotPortraitAlternatives(current int, squadron []SquadronPilot) []int {
+	excluded := map[int]bool{current: true}
+	for _, member := range squadron {
+		if strings.TrimSpace(member.Name) != "" {
+			excluded[member.Portrait] = true
+		}
+	}
+	var eligible []int
+	for portrait := range pilotPortraitCount {
+		if !excluded[portrait] {
+			eligible = append(eligible, portrait)
+		}
+	}
+	return eligible
+}
+
 // SquadronPilot owns one of the four stored wingmen, not a six-slot roster pilot.
 // Unknown statistic bytes remain intact; no AI behavior is inferred here.
 type SquadronPilot struct {

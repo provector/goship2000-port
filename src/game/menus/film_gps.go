@@ -60,6 +60,9 @@ func (c *FrontEnd) consumeGPSTick() (*filmGPSTick, error) {
 	r, g := p.Flight, p.GPS
 	t := &filmGPSTick{Held: r.gpsHeld, Before: r.gpsAxes, RemainderBefore: g.ReplayRemainder()}
 	g.AdvanceUI()
+	// Retain the recorded map-invocation count above. The inset shares
+	// the main symbol's phase instead of advancing the display twice.
+	p.mapSweep += navigation.MapSweepStep
 	p.Dirty = true
 	h := r.gpsHeld
 	r.gpsAxes.Advance(flightcontrol.Held{Left: h[0], Right: h[1], Up: h[2], Down: h[3]})

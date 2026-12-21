@@ -1,6 +1,7 @@
 package render3d
 
 import (
+	"encoding/binary"
 	"gunship2000-assets/game/world"
 	"gunship2000-assets/internal/rasterlayout"
 	"image"
@@ -11,6 +12,15 @@ import (
 // the active palette and typed source ownership, never infers a writer from ink.
 // It cannot change the indexed reference, geometry, RNG or simulation state.
 func ResolveGroundPresentation(dst *image.RGBA, indexed, mask []byte, palette color.Palette, blocked image.Rectangle, streaks *world.TerrainFeedback) {
+	resolvePresentation(dst, indexed, mask, palette, blocked, streaks, nil, false)
+}
+
+// ResolveScenePresentation merges disjoint sky and ground tokens in one
+// traversal. Both use the unmodified post-cockpit indices and active palette.
+func ResolveScenePresentation(dst *image.RGBA, indexed, mask []byte, palette color.Palette, blocked image.Rectangle, streaks *world.TerrainFeedback, sky [16]color.RGBA) {
+	resolvePresentation(dst, indexed, mask, palette, blocked, streaks, &sky, false)
+}
+func resolvePresentation(dst *image.RGBA, indexed, mask []byte, palette color.Palette, blocked image.Rectangle, streaks *world.TerrainFeedback, sky *[16]color.RGBA, convert bool) {
 	if dst == nil || len(mask) != len(indexed) || len(mask) != dst.Rect.Dx()*dst.Rect.Dy() || len(palette) != 256 {
 		return
 	}
@@ -80,6 +90,10 @@ func ResolveGroundPresentation(dst *image.RGBA, indexed, mask []byte, palette co
 	width := dst.Rect.Dx()
 	layout := rasterlayout.FromPixels(len(mask))
 	high := layout != nil && layout.Mapped()
+	if convert {
+		convertMapped(dst, indexed, mask, layout, *sky, &styles, rgb)
+		return
+	}
 	shift := 0
 	if width == 2*Width {
 		shift = 1
@@ -93,6 +107,12 @@ func ResolveGroundPresentation(dst *image.RGBA, indexed, mask []byte, palette co
 		}
 		for x, token := range row {
 			if token == 0 || token == 1 {
+				continue
+			}
+			if sky != nil && token >= 0xa0 && token < 0xaf {
+				if v := indexed[start+x]; (v == token || v == token+1) && !image.Pt(x, y).In(blocked) {
+					dst.SetRGBA(x, y, sky[token-0xa0])
+				}
 				continue
 			}
 			logicalX := x >> shift
@@ -171,3 +191,55 @@ var allowedGroundInk = func() (rules [256]groundInkRange) {
 	}
 	return
 }()
+
+// ConvertScene combines opaque palette conversion and EURO presentation
+// when the caller owns a complete high-resolution frame without a modal.
+func ConvertScene(dst *image.RGBA, indexed, mask []byte, palette color.Palette, streaks *world.TerrainFeedback, sky [16]color.RGBA) bool {
+	l := rasterlayout.FromPixels(len(indexed))
+	if dst == nil || l == nil || !l.Mapped() || len(palette) != 256 || len(mask) != len(indexed) || dst.Rect != image.Rect(0, 0, l.Width, len(indexed)/l.Width) || dst.Stride != 4*l.Width || len(dst.Pix) != 4*len(indexed) {
+		return false
+	}
+	resolvePresentation(dst, indexed, mask, palette, image.Rectangle{}, streaks, &sky, true)
+	return true
+}
+
+func convertMapped(dst *image.RGBA, indexed, mask []byte, l *rasterlayout.Layout, sky [16]color.RGBA, styles *[256][4]color.RGBA, rgb func(int) color.RGBA) {
+	pack := func(c color.RGBA) uint32 { return uint32(c.R) | uint32(c.G)<<8 | uint32(c.B)<<16 | 0xff000000 }
+	// Row zero is the ordinary palette. Each sky token replaces just
+	// its own pair. An intervening overlay can have changed the index.
+	var lut [16][256]uint32
+	var row [256]byte
+	for i := range lut[0] {
+		lut[0][i] = pack(rgb(i))
+	}
+	for i := 0; i < 15; i++ {
+		row[0xa0+i] = byte(i + 1)
+		lut[i+1] = lut[0]
+		lut[i+1][0xa0+i] = pack(sky[i])
+		lut[i+1][0xa1+i] = pack(sky[i])
+	}
+	w, h := l.Width, dst.Rect.Dy()
+	for y := 0; y < h; y++ {
+		start := y * w
+		pix := dst.Pix[start*4 : (start+w)*4]
+		m := mask[start : start+w]
+		ix := indexed[start : start+w]
+		if y < l.Top || y >= h-l.Top {
+			for x := 0; x < w; x++ {
+				binary.LittleEndian.PutUint32(pix[4*x:], 0xff000000)
+			}
+			continue
+		}
+		for x, token := range m {
+			v := ix[x]
+			val := lut[row[token]][v]
+			if token > 1 && (token < 0xa0 || token >= 0xaf) {
+				c := styles[token][checkerParity(l.LogicalX[x], l.LogicalY[y])]
+				if c.A != 0 && allowedGroundInk[token].admits(v) {
+					val = pack(c)
+				}
+			}
+			binary.LittleEndian.PutUint32(pix[x*4:], val)
+		}
+	}
+}

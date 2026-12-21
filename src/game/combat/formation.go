@@ -357,6 +357,9 @@ func (s *State) advanceFormation(actor int, in Input) error {
 	if !carrier {
 		e.Pose.Angles[2] = (int16AngleHalf(leader.Pose.Angles[2])) + (int16AngleHalf(e.Pose.Angles[2]))
 	}
+	if spot, ok := m.LaunchStation(actor); ok {
+		desired0, desired1 = spot.H0, spot.H1
+	}
 	dx := formationDelta(e.Pose.H0, desired0, in.Random())
 	dz := formationDelta(e.Pose.H1, desired1, in.Random())
 	e.Pose.H0 += uint32(int32(dx))

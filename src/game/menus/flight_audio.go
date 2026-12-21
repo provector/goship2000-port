@@ -104,13 +104,17 @@ func (p *RenderingPreview) collectiveRotorPitch() uint16 {
 	if r.State.Rotor == 0 || len(r.Systems.Fuel) == 0 || r.Systems.Fuel[0] <= 0 {
 		return 0
 	}
-	return runningRotorPitch(r.State.Collective)
+	return runningRotorPitch(r.State.Collective, r.State.FlightStage)
 }
 
-// Zero is the mixer shutdown command. A running rotor at collective zero or one
-// uses the same idle voice as engine start.
-func runningRotorPitch(collective int16) uint16 {
-	return uint16(max(1, collective>>1))
+// Keep the port's idle handoff during the rotor-on countdown. Afterwards,
+// GS2 section 1:0812 sends AAF SAR 1, including zero at the bottom of
+// travel. Zero slows the retained PC sound without disengaging the engine.
+func runningRotorPitch(collective, stage int16) uint16 {
+	if stage > 0 && collective < 2 {
+		return 1
+	}
+	return uint16(collective >> 1)
 }
 
 // TakeRotorCommands hands ordered logical events to the independent audio

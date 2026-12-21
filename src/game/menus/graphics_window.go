@@ -6,6 +6,7 @@ import (
 	"fmt"
 	rl "github.com/gen2brain/raylib-go/raylib"
 	"gunship2000-assets/game/configuration"
+	"gunship2000-assets/game/controllers"
 	"gunship2000-assets/internal/presentationstats"
 	"runtime"
 	"slices"
@@ -15,17 +16,23 @@ import (
 // The desktop owns the modal. No flight pause, replay operation or input command
 // is submitted. The opening pause state and interpolation snapshots stay intact.
 type graphicsWindow struct {
-	menu            *graphicsOptions
-	consumed        map[int32]bool
-	windowed        displayWindow
-	mode            configuration.WindowMode
-	placement       *windowPlacement
-	pending         *displayWindow
-	deadline        time.Time
-	handoff         *displayWindow
-	nativeWayland   bool
-	desktop         *desktopFullscreen
-	handoffDeadline time.Time
+	surfacePreview
+	accepted *pendingGraphics
+	safe     bool
+
+	confirmAfterUpload bool
+	menuHeld           map[string]bool
+	menu               *graphicsOptions
+	consumed           map[int32]bool
+	windowed           displayWindow
+	mode               configuration.WindowMode
+	placement          *windowPlacement
+	pending            *displayWindow
+	deadline           time.Time
+	handoff            *displayWindow
+	nativeWayland      bool
+	desktop            *desktopFullscreen
+	handoffDeadline    time.Time
 }
 
 // Quarantine only the menu buttons that remain physically held on exit.
@@ -188,7 +195,7 @@ func (s *graphicsWindow) matches(w displayWindow) bool {
 	return actual.width == rl.GetMonitorWidth(m) && actual.height == rl.GetMonitorHeight(m) && (s.nativeWayland || actual.x == int(pos.X) && actual.y == int(pos.Y))
 }
 
-func (s *graphicsWindow) input(o *WindowOptions, keys []int32, alt, closing bool, meter **presentationstats.Meter) (blocked bool, notice string) {
+func (s *graphicsWindow) input(o *WindowOptions, keys []int32, alt, controllerRequest, closing bool, meter **presentationstats.Meter) (blocked bool, notice string) {
 	if w := s.handoff; w != nil {
 		if !s.desktop.fullscreen() {
 			s.handoff = nil
@@ -218,14 +225,31 @@ func (s *graphicsWindow) input(o *WindowOptions, keys []int32, alt, closing bool
 		}
 	}
 	if s.menu == nil {
-		if !alt || !slices.Contains(keys, int32(rl.KeyO)) || !rl.IsWindowFocused() || closing {
+		control := s.keyDown(rl.KeyLeftControl) || s.keyDown(rl.KeyRightControl) || slices.Contains(keys, int32(rl.KeyLeftControl)) || slices.Contains(keys, int32(rl.KeyRightControl))
+		shift := s.keyDown(rl.KeyLeftShift) || s.keyDown(rl.KeyRightShift) || slices.Contains(keys, int32(rl.KeyLeftShift)) || slices.Contains(keys, int32(rl.KeyRightShift))
+		page := graphicsChord(alt, control, shift)
+		// Right Alt may synthesize Ctrl+Alt (AltGr). Only accept physical left Alt.
+		if alt && control && !shift && (s.keyDown(rl.KeyLeftAlt) || slices.Contains(keys, int32(rl.KeyLeftAlt))) && !s.keyDown(rl.KeyRightAlt) && !slices.Contains(keys, int32(rl.KeyRightAlt)) {
+			page = debugRoot
+		}
+		if s.keyDown(rl.KeyLeftSuper) || s.keyDown(rl.KeyRightSuper) || slices.Contains(keys, int32(rl.KeyLeftSuper)) || slices.Contains(keys, int32(rl.KeyRightSuper)) {
+			page = -1
+		}
+		if !(controllerRequest || page >= 0 && slices.Contains(keys, int32(rl.KeyO))) || !rl.IsWindowFocused() || closing {
 			return false, notice
 		}
 		if _, p := graphicsScene(o.FrontEnd); p == nil {
 			return false, notice
 		}
 		prefs := displayPreferences{o.Runtime, s.currentWindow(), o.DrawFPSCPU}
-		s.menu = &graphicsOptions{draft: prefs, original: prefs, dirty: true}
+		s.menuHeld = nil
+		s.menu = &graphicsOptions{gpu: o.GPU, draft: prefs, original: prefs, dirty: true}
+		if control && !controllerRequest {
+			s.menu.openDebug(o.FrontEnd)
+			s.menu.surfacePreview = s.surfacePreview
+			s.menu.beginPort(o)
+			s.menu.page = page
+		}
 		return true, ""
 	}
 	g := s.menu
@@ -251,8 +275,9 @@ func (s *graphicsWindow) input(o *WindowOptions, keys []int32, alt, closing bool
 			}
 		}
 	}
+	keys = g.barKeys(keys, time.Now(), rl.IsWindowFocused() && !closing, rl.IsKeyDown(rl.KeyLeft), rl.IsKeyDown(rl.KeyRight))
 	// A fresh press takes precedence over a repeat from the opposite key.
-	if g.row == 3 && rl.IsWindowFocused() && !slices.Contains(keys, rl.KeyLeft) && !slices.Contains(keys, rl.KeyRight) && rl.IsKeyDown(rl.KeyLeft) != rl.IsKeyDown(rl.KeyRight) {
+	if g.page == 0 && g.row == 3 && rl.IsWindowFocused() && !slices.Contains(keys, rl.KeyLeft) && !slices.Contains(keys, rl.KeyRight) && rl.IsKeyDown(rl.KeyLeft) != rl.IsKeyDown(rl.KeyRight) {
 		for _, key := range [...]int32{rl.KeyLeft, rl.KeyRight} {
 			if rl.IsKeyDown(key) && rl.IsKeyPressedRepeat(key) {
 				keys = append(keys, key)
@@ -261,6 +286,7 @@ func (s *graphicsWindow) input(o *WindowOptions, keys []int32, alt, closing bool
 	}
 	// Several key makes may arrive in one poll. Advance the list for each
 	// one, but only send the final preview in that frame to the desktop.
+	sizeBeforePoll := g.draft.runtime.SimulationResolution
 	windowChanged := false
 	previewWindow := func() {
 		if !windowChanged {
@@ -276,6 +302,9 @@ func (s *graphicsWindow) input(o *WindowOptions, keys []int32, alt, closing bool
 		} else {
 			current := s.currentWindow()
 			w.x, w.y, w.monitor = current.x, current.y, rl.GetCurrentMonitor()
+			if g.gpu.OpenGL {
+				w = fitExtendedWindow(w)
+			}
 		}
 		s.setDisplayWindow(w)
 		if w.mode == configuration.Windowed && s.handoff == nil && s.placement == nil {
@@ -291,9 +320,9 @@ func (s *graphicsWindow) input(o *WindowOptions, keys []int32, alt, closing bool
 		}
 		switch key {
 		case rl.KeyUp:
-			g.row = (g.row + 4) % 5
+			g.move(-1)
 		case rl.KeyDown:
-			g.row = (g.row + 1) % 5
+			g.move(1)
 		case rl.KeyRight, rl.KeyLeft:
 			before := g.draft
 			d := 1
@@ -301,13 +330,16 @@ func (s *graphicsWindow) input(o *WindowOptions, keys []int32, alt, closing bool
 				d = -1
 			}
 			g.cycle(d)
+			if g.page != 0 {
+				g.previewAir(o.FrontEnd, g.air)
+			}
 			if before.runtime != g.draft.runtime {
 				applyDisplay(o.FrontEnd, g.draft.runtime)
 				if before.runtime.PresentationFPS != g.draft.runtime.PresentationFPS {
 					rl.SetTargetFPS(int32(g.draft.runtime.PresentationFPS))
 				}
 			}
-			if g.row == 3 {
+			if g.page == 0 && g.row == 3 {
 				windowChanged = true
 			}
 			if before.meter != g.draft.meter {
@@ -317,6 +349,10 @@ func (s *graphicsWindow) input(o *WindowOptions, keys []int32, alt, closing bool
 			if alt {
 				continue
 			}
+			if g.page != 0 && g.debugAction() {
+				g.previewAir(o.FrontEnd, g.air)
+				continue
+			}
 			previewWindow()
 			if s.pending != nil && (s.placement != nil || !s.matches(*s.pending)) {
 				return true, "Waiting for the window change."
@@ -324,15 +360,12 @@ func (s *graphicsWindow) input(o *WindowOptions, keys []int32, alt, closing bool
 			if s.pending != nil && s.mode == configuration.Windowed {
 				g.draft.window = s.currentWindow()
 			}
-			if err := g.save(*o); err != nil {
-				return true, fmt.Sprintf("Graphics preferences could not be saved: %v", err)
+			// A second key in this poll can confirm a size we haven't uploaded yet.
+			if g.draft.runtime.SimulationResolution != sizeBeforePoll || g.gpu != o.GPU || g.choseRenderer || g.gpu.OpenGL {
+				s.confirmAfterUpload = true
+				return true, ""
 			}
-			s.pending = nil
-			o.Runtime = g.draft.runtime
-			o.DrawFPSCPU = g.draft.meter
-			s.menu = nil
-			s.consumeHeldMenuKeys()
-			return true, ""
+			return true, s.confirm(o)
 		case rl.KeyEscape:
 			closing = true
 		default:
@@ -344,12 +377,7 @@ func (s *graphicsWindow) input(o *WindowOptions, keys []int32, alt, closing bool
 		previewWindow()
 	}
 	if closing {
-		if g.original.runtime != g.draft.runtime {
-			applyDisplay(o.FrontEnd, g.original.runtime)
-			if g.original.runtime.PresentationFPS != g.draft.runtime.PresentationFPS {
-				rl.SetTargetFPS(int32(g.original.runtime.PresentationFPS))
-			}
-		}
+		s.restoreRuntime(o, rl.SetTargetFPS)
 		if s.currentWindow() != g.original.window || s.pending != nil {
 			s.setDisplayWindow(g.original.window)
 		}
@@ -361,4 +389,140 @@ func (s *graphicsWindow) input(o *WindowOptions, keys []int32, alt, closing bool
 		s.pending = nil
 	}
 	return true, notice
+}
+
+func (s *graphicsWindow) confirm(o *WindowOptions) string {
+	s.confirmAfterUpload = false
+	g := s.menu
+	if g.shortcut {
+		o.transientRenderer = true
+	} else {
+		if s.accepted == nil {
+			s.accepted = &pendingGraphics{}
+		}
+		if !s.accepted.accept(g, o.GPU) {
+			s.accepted = nil
+		}
+		s.safe = false
+	}
+	s.pending = nil
+	if g.active {
+		o.Port = g.edit
+		o.FrontEnd.Runtime.GPSOverviewKeyboardDivisor = g.edit.Runtime.GPSOverviewKeyboardDivisor
+		o.FrontEnd.CareerEndPresentation = g.edit.CareerEndPresentation
+	}
+	o.Runtime = g.draft.runtime
+	o.DrawFPSCPU = g.draft.meter
+	if g.choseRenderer && !g.shortcut {
+		o.transientRenderer = false
+	}
+	if g.surfacePage() || g.preset {
+		s.surfacePreview = g.surfacePreview
+		if g.surfacePage() {
+			if g.page == debugGround {
+				o.Port.GroundDetail = g.ground
+			} else {
+				o.Port.WaterDetail = g.water
+			}
+		}
+	}
+	o.GPU = g.gpu
+	s.menu = nil
+	s.consumeHeldMenuKeys()
+	return ""
+}
+
+func (s *graphicsWindow) restoreRuntime(o *WindowOptions, setFPS func(int32)) bool {
+	s.confirmAfterUpload = false
+	g := s.menu
+	if g != nil && g.page != 0 {
+		g.edit = g.start
+		g.dirty = true
+		g.preset = false
+		g.chosePattern = false
+		g.air = g.opening
+		g.previewAir(o.FrontEnd, g.opening)
+	}
+	if g == nil || (g.original.runtime == g.draft.runtime && g.gpu == o.GPU) {
+		return false
+	}
+	if g.original.runtime.PresentationFPS != g.draft.runtime.PresentationFPS {
+		setFPS(int32(g.original.runtime.PresentationFPS))
+	}
+	g.gpu = o.GPU
+	g.choseRenderer = false
+	g.draft.runtime = g.original.runtime
+	applyDisplay(o.FrontEnd, g.original.runtime)
+	g.dirty = true
+	return true
+}
+
+// The modal has its own binding epoch so an opening chord cannot confirm
+// a choice or double as a flight command. Follow the point-dialog selectors.
+func (s *graphicsWindow) controllerKeys(g *gameController, keys []int32, focused bool) []int32 {
+	if g == nil || g.live == nil {
+		return keys
+	}
+	actions := [...]struct {
+		id  string
+		key int32
+	}{
+		{"menu.cancel", rl.KeyEscape}, {"menu.selector2", rl.KeyEscape},
+		{"menu.confirm", rl.KeyEnter}, {"menu.selector1", rl.KeyEnter},
+		{"menu.up", rl.KeyUp}, {"menu.down", rl.KeyDown}, {"menu.left", rl.KeyLeft}, {"menu.right", rl.KeyRight},
+	}
+	sample := g.live.PollBindings("graphics-dialog", focused, false, controllers.GPSNone, func(id string) bool {
+		for _, a := range actions {
+			if a.id == id {
+				return true
+			}
+		}
+		return false
+	})
+	for _, a := range actions {
+		if sample.Down[a.id] && !s.menuHeld[a.id] {
+			keys = append(keys, a.key)
+			break
+		}
+	}
+	s.menuHeld = sample.Down
+	return keys
+}
+
+// F10 counts only once the GPS interface actually owns the flight.
+// Retry failed saves on the next safe transition, never on a frame timer.
+func (s *graphicsWindow) flush(o WindowOptions, exit bool) error {
+	if s.accepted == nil {
+		return nil
+	}
+	_, flight := graphicsScene(o.FrontEnd)
+	was := s.safe
+	s.safe = flight == nil
+	if !exit && (!s.safe || was) {
+		return nil
+	}
+	if err := s.accepted.save(o); err != nil {
+		return fmt.Errorf("graphics preferences pending: %w", err)
+	}
+	s.accepted = nil
+	return nil
+}
+
+func (g *graphicsOptions) barKeys(keys []int32, now time.Time, active, left, right bool) []int32 {
+	slider := g.surfacePage() && g.row >= 1 && g.row <= 3 || g.page == portPage && g.row == 2 || g.page == 0 && g.row >= 5 && g.row <= 6 || g.page == debugAir && g.airIndex() >= 0 && g.row >= 1 && g.row <= 3 || g.page == debugWeather && g.row >= 2 && g.row <= 6
+	return g.hold.poll(keys, now, active && slider, left, right, rl.KeyLeft, rl.KeyRight)
+}
+
+func fitExtendedWindow(w displayWindow) displayWindow {
+	if !configuration.ExtendedSize(w.String()) {
+		return w
+	}
+	mw, mh := rl.GetMonitorWidth(w.monitor), rl.GetMonitorHeight(w.monitor)
+	if mw > 0 && mh > 0 && (w.width > mw || w.height > mh) {
+		unit := max(80, min((mw-32)/4, (mh-80)/3))
+		w.width, w.height = unit*4, unit*3
+		pos := rl.GetMonitorPosition(w.monitor)
+		w.x, w.y = int(pos.X)+(mw-w.width)/2, int(pos.Y)+(mh-w.height)/2
+	}
+	return w
 }

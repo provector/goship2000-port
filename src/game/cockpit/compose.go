@@ -133,8 +133,8 @@ func Compose(dst []byte, a *Assets, in Inputs) error {
 			}
 		case 3:
 			copy(dst[art.Split:64000], art.Pixels[art.Split:])
-			if len(dst) == 128000 {
-				clear(dst[64000+art.Split:])
+			if covered(dst) {
+				clear(dst[64000+art.Split : 2*logicalPixels])
 			}
 		}
 	}
@@ -219,11 +219,15 @@ func Compose(dst []byte, a *Assets, in Inputs) error {
 				h = 0
 			}
 			display := int16(uint16(uint16(h)*25) >> 5)
-			if e = a.Number(dst, p(0x24), p(0x26), display, 4); e != nil {
-				return e
+			if p(0x24) >= 0 {
+				if e = a.Number(dst, p(0x24), p(0x26), display, 4); e != nil {
+					return e
+				}
 			}
-			if e = a.Number(dst, p(0x2c), p(0x2e), in.Vertical, 4); e != nil {
-				return e
+			if p(0x2c) >= 0 {
+				if e = a.Number(dst, p(0x2c), p(0x2e), in.Vertical, 4); e != nil {
+					return e
+				}
 			}
 			heading := uint16(-uint16(in.Heading + uint16(in.HeadingPerturbation)))
 			if e = a.Number(dst, p(0x38), p(0x3a), int16(heading/183), 3); e != nil {
@@ -253,6 +257,9 @@ func Compose(dst []byte, a *Assets, in Inputs) error {
 				indices[2] = v
 				origins := [4][2]int{{p(0x20), p(0x22)}, {p(0x28), p(0x2a)}, {p(0x30), p(0x32)}, {p(0x34), p(0x36)}}
 				for i, index := range indices {
+					if origins[i][0] < 0 {
+						continue
+					}
 					if index < 0 || index >= 128 {
 						return fmt.Errorf("needle index%d outside generated128pairs", index)
 					}
@@ -419,7 +426,7 @@ func drawBars(dst []byte, d Definition, in BarInputs) error {
 		x, y := p(off), p(off+2)
 		for yy := y; yy < y+h; yy++ {
 			for xx := x; xx < x+w; xx++ {
-				if xx >= 0 && xx < 320 && yy >= 0 && yy < 200 && ((dst[yy*320+xx]^match)&0xf0) == 0 {
+				if xx >= 0 && xx < 320 && yy >= 0 && yy < 200 && ((readLogical(dst, yy*320+xx)^match)&0xf0) == 0 {
 					PutLogical(dst, yy*320+xx, 0)
 				}
 			}
@@ -524,7 +531,7 @@ func (a *Assets) attitudeClipped(dst []byte, d Definition, m [3]int16, clip Rect
 			right = max(right, x)
 		}
 		for x := max(left, clip.Left); x <= min(right, clip.Right); x++ {
-			if x >= 0 && x < 320 && y >= 0 && y < 200 && dst[y*320+x] == match {
+			if x >= 0 && x < 320 && y >= 0 && y < 200 && readLogical(dst, y*320+x) == match {
 				PutLogical(dst, y*320+x, to)
 			}
 		}
@@ -560,6 +567,9 @@ func (a *Assets) DrawMap(dst []byte, d Definition, secondary bool, in MapInputs)
 	x := left + (right-left)/2 - 48 - int((in.H0&8191)/341)
 	y := top + (bottom-top)/2 - 52 + int((in.H1&8191)/455)
 	clip := Rect{left, top, right - 1, bottom - 1}
+	if d.fullAperture {
+		clip.Right, clip.Bottom = right, bottom
+	}
 	for row := 0; row < 5; row++ {
 		for col := 0; col < 5; col++ {
 			id := int(in.Grid[first+64*row+col])

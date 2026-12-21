@@ -190,6 +190,7 @@ func (p *RenderingPreview) publishAvionics() {
 	}
 	if a.MFDTargetRequested {
 		r.PrimaryMFD, r.SecondaryMFD = 5, 5
+		p.rightPage = 5
 		a.MFDTargetRequested = false
 		p.Cockpit.PrimaryMFD, p.Cockpit.SecondaryMFD = 5, 5
 		p.Cockpit.PrimaryMap, p.Cockpit.SecondaryMap = false, false
@@ -352,6 +353,14 @@ func (p *RenderingPreview) drawTargetMFD(dst []byte, in cockpit.Inputs, a *cockp
 	return p.drawTargetView(dst, in, a, p.Scene, false, feedback...)
 }
 func (p *RenderingPreview) drawTargetView(dst []byte, in cockpit.Inputs, a *cockpit.Assets, display render3d.Scene, displayPanel bool, feedback ...*byte) error {
+	return p.renderPanel(dst, in, a, display, displayPanel, nil, feedback...)
+}
+
+// A non-nil submit changes only the destination of a display pass. The
+// canonical clip feedback always comes from the original CPU submission.
+type panelDraw func(render3d.Scene, []render3d.ModelPreview) error
+
+func (p *RenderingPreview) renderPanel(dst []byte, in cockpit.Inputs, a *cockpit.Assets, display render3d.Scene, displayPanel bool, submit panelDraw, feedback ...*byte) error {
 	if p.Flight == nil || p.Flight.Avionics == nil || p.Flight.Avionics.Target == 0 || in.Damage[0]&0x20 != 0 {
 		return nil
 	}
@@ -418,7 +427,15 @@ func (p *RenderingPreview) drawTargetView(dst []byte, in cockpit.Inputs, a *cock
 		scene.View.DepthScale = 2
 		angles := instance.Angles
 		angles[1] -= s.Pose.Angles[1]
-		result, e := p.Renderer.DrawModelPreview(scene, &p.Visual, dst, render3d.ModelPreview{ModelID: instance.ModelID, MutableModel: instance.MutableModel, Angles: angles, Translation: world.Vertex{0, 0, zoom}, ID: instance.ID})
+		var models []render3d.ModelPreview
+		draw := func(m render3d.ModelPreview) (render3d.ModelPreviewResult, error) {
+			if submit != nil {
+				models = append(models, m)
+				return render3d.ModelPreviewResult{}, nil
+			}
+			return p.Renderer.DrawModelPreview(scene, &p.Visual, dst, m)
+		}
+		result, e := draw(render3d.ModelPreview{ModelID: instance.ModelID, MutableModel: instance.MutableModel, Angles: angles, Translation: world.Vertex{0, 0, zoom}, ID: instance.ID})
 		err = e
 		if len(feedback) > 0 && feedback[0] != nil {
 			*feedback[0] = result.HorizontalClipFlags
@@ -426,11 +443,14 @@ func (p *RenderingPreview) drawTargetView(dst []byte, in cockpit.Inputs, a *cock
 		if err == nil && p.p4Mechanics && p.Flight.deathHistoryCount != 0 && p.Renderer.Assets.Combat != nil {
 			for i := int(p.Flight.deathHistoryCount); i < 8; i++ {
 				q := p.Flight.deathHistory[i]
-				_, err = p.Renderer.DrawModelPreview(scene, &p.Visual, dst, render3d.ModelPreview{GeometryID: p.Renderer.Assets.Combat.DeathHistory[i], Translation: world.Vertex{int16(q.H0 - target.Camera.H0), int16(q.Height - target.Camera.Height), zoom}, ID: fmt.Sprintf("target-death-history-%d", i)})
+				_, err = draw(render3d.ModelPreview{GeometryID: p.Renderer.Assets.Combat.DeathHistory[i], Translation: world.Vertex{int16(q.H0 - target.Camera.H0), int16(q.Height - target.Camera.Height), zoom}, ID: fmt.Sprintf("target-death-history-%d", i)})
 				if err != nil {
 					break
 				}
 			}
+		}
+		if submit != nil {
+			err = submit(scene, models)
 		}
 	} else {
 		// Source fullscene branch owns its own clipped target destination. The world
@@ -457,34 +477,42 @@ func (p *RenderingPreview) drawTargetView(dst []byte, in cockpit.Inputs, a *cock
 		} else {
 			scene.Instances = append([]render3d.Instance(nil), p.instances...)
 		}
-		if p.collectMaterialMask && strings.HasPrefix(scene.World, "EURO") {
-			if len(p.targetBrownMask) != len(dst) {
-				p.targetBrownMask = make([]byte, len(dst))
+		if submit != nil {
+			err = submit(scene, nil)
+		} else {
+			if p.collectMaterialMask && strings.HasPrefix(scene.World, "EURO") {
+				if len(p.targetBrownMask) != len(dst) {
+					p.targetBrownMask = make([]byte, len(dst))
+				}
+				scene.SkyMask = p.targetBrownMask
 			}
-			scene.SkyMask = p.targetBrownMask
-		}
-		layout := scene.Layout()
-		if len(p.targetFrame) != len(dst) {
-			p.targetFrame = make([]byte, len(dst))
-		}
-		scratch := p.targetFrame
-		for y := layout.Y[bounds.Top]; y < layout.Y[bounds.Bottom+1]; y++ {
-			lo, hi := y*layout.Width+layout.X[bounds.Left], y*layout.Width+layout.X[bounds.Right+1]
-			copy(scratch[lo:hi], dst[lo:hi])
-		}
-		_, err = p.Renderer.Draw(scene, &p.Visual, scratch)
-		if err == nil {
-			w, _ := scene.Dimensions()
-
+			layout := scene.Layout()
+			if len(p.targetFrame) != len(dst) {
+				p.targetFrame = make([]byte, len(dst))
+			}
+			scratch := p.targetFrame
 			for y := layout.Y[bounds.Top]; y < layout.Y[bounds.Bottom+1]; y++ {
-				start, end := y*w+layout.X[bounds.Left], y*w+layout.X[bounds.Right+1]
-				copy(dst[start:end], scratch[start:end])
-				if len(owners) > 0 {
-					clear(owners[start:end])
-					if len(scene.SkyMask) > 0 {
-						for i, v := range scene.SkyMask[start:end] {
-							if groundOwnerAdmits(v, scratch[start+i]) {
-								owners[start+i] = v
+				lo, hi := y*layout.Width+layout.X[bounds.Left], y*layout.Width+layout.X[bounds.Right+1]
+				copy(scratch[lo:hi], dst[lo:hi])
+			}
+			if displayPanel {
+				_, err = p.Renderer.DrawPanel(scene, &p.Visual, scratch)
+			} else {
+				_, err = p.Renderer.Draw(scene, &p.Visual, scratch)
+			}
+			if err == nil {
+				w, _ := scene.Dimensions()
+
+				for y := layout.Y[bounds.Top]; y < layout.Y[bounds.Bottom+1]; y++ {
+					start, end := y*w+layout.X[bounds.Left], y*w+layout.X[bounds.Right+1]
+					copy(dst[start:end], scratch[start:end])
+					if len(owners) > 0 {
+						clear(owners[start:end])
+						if len(scene.SkyMask) > 0 {
+							for i, v := range scene.SkyMask[start:end] {
+								if groundOwnerAdmits(v, scratch[start+i]) {
+									owners[start+i] = v
+								}
 							}
 						}
 					}
@@ -513,7 +541,11 @@ func (p *RenderingPreview) drawTargetView(dst []byte, in cockpit.Inputs, a *cock
 	if displayPanel && in.CameraMode == 0 {
 		sight = &in
 	}
-	return targetCaptionCovered(dst, owners, bounds, name, in.SystemFlags, a, p.Scene.Scale(), distance<<1, bearing, role, in.CameraMode == 7, &p.overlayScratch, sight)
+	scale := p.Scene.Scale()
+	if submit != nil {
+		scale = 1
+	}
+	return targetCaptionCovered(dst, owners, bounds, name, in.SystemFlags, a, scale, distance<<1, bearing, role, in.CameraMode == 7, &p.overlayScratch, sight)
 }
 func targetCaption(dst []byte, bounds render3d.Rect, name string, flags byte, a *cockpit.Assets, scale int, rangeMetric, bearing uint16, role string, mast bool) error {
 	return targetCaptionCovered(dst, nil, bounds, name, flags, a, scale, rangeMetric, bearing, role, mast, &cockpit.OverlayScratch{}, nil)
@@ -527,7 +559,7 @@ func targetCaptionCovered(dst, owners []byte, bounds render3d.Rect, name string,
 			}
 			for y := bounds.Top; y <= bounds.Bottom; y++ {
 				for x := bounds.Left; x <= bounds.Right; x++ {
-					cockpit.PutLogical(plane, y*320+x, remap[plane[y*320+x]]+0x15)
+					cockpit.RemapLogical(plane, y*320+x, remap, 0x15)
 				}
 			}
 		}

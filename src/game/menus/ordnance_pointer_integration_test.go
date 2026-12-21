@@ -8,7 +8,96 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	gamestate "gunship2000-assets/game/state"
 )
+
+func TestArmamentsKeyboardSelectors(t *testing.T) {
+	for _, key := range []struct {
+		name string
+		set  func(*Buttons)
+	}{
+		{"Space", func(b *Buttons) { b.Space = true }},
+		{"Enter", func(b *Buttons) { b.Enter = true }},
+	} {
+		t.Run(key.name, func(t *testing.T) {
+			c := authoredUIController(t)
+			state := c.Store.State()
+			state.SelectedPilot().MissionType = gamestate.MissionFlight
+			if err := c.Store.Commit(state); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.RefreshOffice(); err != nil {
+				t.Fatal(err)
+			}
+			readyMission(t, c)
+			if err := c.openOutfit(); err != nil {
+				t.Fatal(err)
+			}
+			var input windowInput
+			viewport := Viewport{Width: 320, Height: 200}
+			row := Buttons{X: 45, Y: 40, Inside: true}
+			step := func(b Buttons) {
+				t.Helper()
+				act(t, c, input.ReadViewport(b, viewport))
+			}
+			press := func() { b := row; key.set(&b); step(b) }
+			moveEnd := func() { step(row); b := row; b.MenuEnd = true; step(b); step(row) }
+			step(row)
+			c.Mission.Outfit.Message = "Previous response"
+			back := row
+			back.Backspace = true
+			step(back)
+			if c.Screen != ScreenOutfit || c.Mission.Outfit.Message != "" {
+				t.Fatal("Backspace did not take the existing Selector #2 route")
+			}
+			step(row)
+			press()
+			if c.Screen != ScreenOrdnance || c.Mission.Ordnance.Slot != 0 {
+				t.Fatal("Selector #1 did not open player armaments")
+			}
+			v := c.Mission.Ordnance
+			press()
+			if len(v.stack) != 1 {
+				t.Fatal("held key carried from Outfit into armaments")
+			}
+			step(row)
+			press()
+			if len(v.stack) != 2 || v.stack[1].Kind != "fits" {
+				t.Fatal("Selector #1 did not open the highlighted weapons menu")
+			}
+			working := v.Working
+			press()
+			if v.Working != working || len(v.stack) != 2 {
+				t.Fatal("held key selected a weapon in the newly opened menu")
+			}
+			step(back)
+			if v.Working != working || len(v.stack) != 2 {
+				t.Fatal("Backspace activated or cancelled the weapons menu")
+			}
+			press()
+			if v.Working == working || len(v.stack) != 2 {
+				t.Fatal("fresh Selector #1 did not apply the highlighted weapon choice")
+			}
+			moveEnd()
+			press()
+			if len(v.stack) != 1 {
+				t.Fatal("failed to return from the weapons menu")
+			}
+			moveEnd()
+			press()
+			if c.Screen != ScreenOutfit {
+				t.Fatal("failed to ACCEPT armaments")
+			}
+			row.X, row.Y = 263, 182
+			step(row)
+			press()
+			if c.Screen != ScreenBriefing {
+				t.Fatal("failed to return to briefing")
+			}
+		})
+	}
+}
 
 func TestOrdnanceRowSelectorActualControllerRoundTrip(t *testing.T) {
 	c := missionController(t)

@@ -13,7 +13,7 @@ import (
 func TestYawToSelectorWizardNoGlobalAxisGate(t *testing.T) {
 	for run := 0; run < 50; run++ {
 		u := controllerUIForController(t)
-		u.openControllerEditor(false)
+		u.openControllerEditor("basic")
 		c := u.controllers
 		c.wizard = true
 		c.step = 3
@@ -30,6 +30,8 @@ func TestYawToSelectorWizardNoGlobalAxisGate(t *testing.T) {
 		}
 		st.Buttons[5] = true
 		s.States[0] = st
+		u.applyControllerSnapshot(s)
+		st.Buttons[5] = false
 		u.applyControllerSnapshot(s)
 		if b := c.draft.Bindings["menu.selector1"]; b.Control == nil || b.Control.Index != 5 {
 			t.Fatal("quick first selector press lost")
@@ -96,9 +98,9 @@ func TestResetSessionSaveDiscardTwoProfiles(t *testing.T) {
 	}
 }
 
-func TestWholeRowAndThreeCollectiveChoices(t *testing.T) {
+func TestFullRowHighlightAndThreeCollectiveChoices(t *testing.T) {
 	u := controllerUIForController(t)
-	u.openControllerEditor(false)
+	u.openControllerEditor("basic")
 	c := u.controllers
 	c.table.Select(3, 0)
 	s := frame(t, u, 80, 25)
@@ -113,7 +115,7 @@ func TestWholeRowAndThreeCollectiveChoices(t *testing.T) {
 	}
 	u.finishControllerEditor(true)
 	u.open("controls")
-	u.activate(4)
+	u.activate(5)
 	list := u.App.GetFocus().(*tview.List)
 	if list.GetItemCount() != 3 {
 		t.Fatal("collective choices")

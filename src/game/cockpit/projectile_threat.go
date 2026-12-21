@@ -28,7 +28,7 @@ func (a *Assets) DrawThreatContactPoint(dst []byte, aircraft int, phase uint16, 
 		return false
 	}
 	x, y := cx+int(q.X), cy+int(q.Y)
-	if x < clip.Left || x > clip.Right || y < clip.Top || y > clip.Bottom || x < 0 || x >= 320 || y < 0 || y >= 200 || dst[y*320+x] >= 0x50 {
+	if x < clip.Left || x > clip.Right || y < clip.Top || y > clip.Bottom || x < 0 || x >= 320 || y < 0 || y >= 200 || readLogical(dst, y*320+x) >= 0x50 {
 		return false
 	}
 	dot := func(x, y int, c byte) {
@@ -59,7 +59,7 @@ func (a *Assets) DrawThreatProjectilePoint(dst []byte, aircraft int, q Projectil
 	i := address(x, y)
 	// DOS could address its full64KiB page. Native support is deliberately
 	// bounded to the established visible64000 bytes, never arbitrary memory.
-	if i >= 64000 || dst[i] >= 0x50 {
+	if i >= 64000 || readLogical(dst, i) >= 0x50 {
 		return false
 	}
 	PutLogical(dst, i, 14)

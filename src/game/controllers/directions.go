@@ -19,6 +19,21 @@ var AxisDirections = []AxisDirection{
 	{"flight.yaw_right", "flight.yaw", "Yaw/Rotor right", "Alt+Right Arrow", "Port extension Q2.2; Q3 native flight dispatch; not a DOS default", true},
 }
 
+// SETUP lists collective Raise first. Pair slots always follow physical sign.
+func directionIDs(axis string) (negative, positive string) {
+	for _, d := range AxisDirections {
+		if d.Axis != axis {
+			continue
+		}
+		if d.Positive {
+			positive = d.ID
+		} else {
+			negative = d.ID
+		}
+	}
+	return
+}
+
 func DirectionByID(id string) (AxisDirection, bool) {
 	for _, d := range AxisDirections {
 		if d.ID == id {
@@ -97,7 +112,23 @@ func partialPairValid(b Binding) error {
 }
 func RequiresVersion(c Config) int {
 	v := c.Version
+	if c.AxisButtonThreshold != 0 {
+		v = max(v, 5)
+	}
 	for _, p := range c.Profiles {
+		if len(p.Deadzones) > 0 {
+			v = max(v, 5)
+		}
+		for _, b := range p.AxisButtons {
+			for _, x := range b.Uses() {
+				if x.Modifier != nil {
+					v = max(v, 6)
+				}
+				if x.Kind == "axis_travel" {
+					v = max(v, 5)
+				}
+			}
+		}
 		if p.CollectiveMode == "" {
 			v = max(v, 4)
 		}
@@ -112,6 +143,12 @@ func RequiresVersion(c Config) int {
 				v = max(v, 2)
 			}
 			for _, x := range b.Uses() {
+				if x.Modifier != nil {
+					v = max(v, 6)
+				}
+				if x.Kind == "axis_travel" {
+					v = max(v, 5)
+				}
 				if x.Kind == "axis_endpoint" {
 					v = max(v, 2)
 				}

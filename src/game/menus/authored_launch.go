@@ -50,7 +50,7 @@ func (c *FrontEnd) beginAuthoredMission(doc *gamestate.AuthoredDocument) error {
 	if err != nil {
 		return err
 	}
-	s := &MissionSession{AuthoredSource: source, Data: data, View: view, PilotID: p.ID, interstitialTicks: 35}
+	s := &MissionSession{AuthoredSource: source, Data: data, View: view, PilotID: p.ID, playerPortrait: p.CareerPortrait, interstitialTicks: 35}
 	s.Settings, s.SettingsError = gamestate.PreflightFromPilot(p)
 	s.ReadinessRows, s.ReadinessError = gamestate.PrepareReadinessRows(a, data)
 	if s.ReadinessError != nil {

@@ -318,6 +318,19 @@ func StartupFailure(stage string, cause error) error {
 	return fmt.Errorf("Asset preparation failed. Report: %s\n%w", file, cause)
 }
 
+// Keep the full trace off the player dialog, even before a log session exists.
+type startupPanic struct {
+	value string
+	stack []byte
+}
+
+func (p *startupPanic) Error() string { return "unexpected startup failure: " + p.value }
+func StartupPanic(v any) error {
+	p := &startupPanic{fmt.Sprint(v), debug.Stack()}
+	fmt.Fprintf(os.Stderr, "%s\n%s", p, p.stack)
+	return p
+}
+
 // StartupError makes the final startup report synchronously, before the dialog
 // can be dismissed. A caller may supply an owned saves root when initialization
 // failed before the normal diagnostic session could be opened.
@@ -325,6 +338,10 @@ func StartupError(component, saves string, cause error) error {
 	if currentSession.Load() == nil && saves != "" {
 		s, _ := StartSession(saves, branding.ProductTitle+" "+branding.Flavor, component+" startup")
 		defer s.Close()
+	}
+	var panicInfo *startupPanic
+	if errors.As(cause, &panicInfo) {
+		Error("startup", "Startup panic", "stack", string(panicInfo.stack))
 	}
 	Error("startup", component+" startup failed", "error", cause)
 	if file, ok := requestReport("startup", cause.Error(), component+" startup failed.", true); ok {
@@ -336,8 +353,7 @@ func StartupError(component, saves string, cause error) error {
 func GuardStartup(work func() error) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			Error("startup", "Startup panic", "panic", v, "stack", string(debug.Stack()))
-			err = fmt.Errorf("unexpected startup failure: %v", v)
+			err = StartupPanic(v)
 		}
 	}()
 	return work()

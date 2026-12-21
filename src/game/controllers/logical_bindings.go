@@ -112,6 +112,9 @@ func MappingActions() []Action {
 	return out
 }
 func MappingAction(id string) (Action, bool) {
+	if a, ok := splitAction(id); ok {
+		return a, true
+	}
 	if d, ok := DirectionByID(id); ok {
 		return directionAction(d), true
 	}

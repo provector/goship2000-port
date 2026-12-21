@@ -42,3 +42,41 @@ func (*desktopFullscreen) workArea(monitor image.Rectangle) (area image.Rectangl
 	}
 	return
 }
+
+// GLFW can initially place an oversized window outside the desktop.
+// Inspect the actual client, not raylib's cached requested position.
+// This runs once, before applying the saved fullscreen mode.
+func (s *graphicsWindow) recoverStartup() {
+	h := uintptr(rl.GetWindowHandle())
+	if h == 0 {
+		return
+	}
+	if iconic, _, _ := windowUser32.NewProc("IsIconic").Call(h); iconic != 0 {
+		rl.RestoreWindow()
+	}
+	if visible, _, _ := windowUser32.NewProc("IsWindowVisible").Call(h); visible == 0 {
+		windowUser32.NewProc("ShowWindow").Call(h, 5) // SW_SHOW
+	}
+	var origin struct{ X, Y int32 }
+	var bounds windows.Rect
+	ok, _, _ := toScreen.Call(h, uintptr(unsafe.Pointer(&origin)))
+	valid, _, _ := clientRect.Call(h, uintptr(unsafe.Pointer(&bounds)))
+	if ok == 0 || valid == 0 {
+		return
+	}
+	w := displayWindow{x: int(origin.X), y: int(origin.Y), width: int(bounds.Right), height: int(bounds.Bottom)}
+	// Use the nearest work area even for a disconnected monitor. Avoid
+	// passing a wrapped right or bottom edge through MonitorFromRect.
+	r := image.Rect(w.x, w.y, w.x+max(1, w.width), w.y+max(1, w.height))
+	if r.Max.X > 1<<31-1 || r.Max.Y > 1<<31-1 {
+		r = image.Rect(0, 0, 1, 1)
+	}
+	area, l, t, right, b := s.desktop.workArea(r)
+	fixed := recoverClient(w, area, l, t, right, b)
+	if fixed.width != w.width || fixed.height != w.height {
+		rl.SetWindowSize(fixed.width, fixed.height)
+	}
+	if fixed.x != w.x || fixed.y != w.y {
+		rl.SetWindowPosition(fixed.x, fixed.y)
+	}
+}

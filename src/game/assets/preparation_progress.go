@@ -19,6 +19,13 @@ type PreparationWork struct {
 }
 
 func (w *PreparationWork) Observe(p PreparationProgress) PreparationProgress {
+	// Optional audio may run by itself or after a completed PC transaction.
+	// Its music builder reports real song and verification counts.
+	switch p.Stage {
+	case "Prepare optional Amiga audio", "Prepared optional Amiga audio", "Preparing Amiga Sound Set", "Verifying Amiga Sound Set", "Prepared Amiga Sound Set":
+		p.OverallCompleted, p.OverallTotal = float64(p.Completed), p.Total
+		return p
+	}
 	index := -1
 	for i, s := range preparationStages {
 		if s == p.Stage {

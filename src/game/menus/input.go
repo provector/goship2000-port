@@ -9,6 +9,8 @@ import (
 // The latch survives screen transitions, so the opening press cannot activate
 // the destination while the user is still holding it.
 type Buttons struct {
+	portraitModifiers                                 bool
+	SaveMission, LoadMission, GraphicsOptions         bool // One-shot requests owned by the native window.
 	WingmanOrder                                      string
 	ControllerTarget                                  bool    // Physical Selector2 is independent of keyboard Alt/Shift.
 	ViewCommandShift                                  [9]bool // A mapped Shift+Fn belongs only to that view action.
@@ -49,6 +51,8 @@ type Buttons struct {
 }
 
 type Actions struct {
+	portraitModifiers                     bool                     // Presentation only, never a recorded action.
+	rightSelectorPressed                  bool                     // Mouse or controller Selector #2 edge, separate from Return.
 	gpsSteps                              []int                    // Preflight-only Alt+Fn make events.
 	WingmanOrder                          string                   `json:"-"`
 	WingmanRecipient                      int                      `json:"-"`
@@ -139,7 +143,10 @@ func (l *inputLatch) SuppressTextUntilRelease() { l.suppressText = true }
 
 func (l *inputLatch) Read(b Buttons) Actions {
 	p := l.previous
+	rightPressed := b.RightMouse && !p.RightMouse
 	a := Actions{
+		portraitModifiers:    b.portraitModifiers && !b.FlightFocusLost,
+		rightSelectorPressed: rightPressed,
 		WingmanOrder: func() string {
 			if b.WingmanOrder == p.WingmanOrder {
 				return ""
@@ -168,9 +175,9 @@ func (l *inputLatch) Read(b Buttons) Actions {
 		CompressionIncrease: b.CompressionIncrease && !p.CompressionIncrease, CompressionReset: b.CompressionReset && !p.CompressionReset,
 		FlightPause: b.FlightPause && !p.FlightPause, FlightFocusLost: b.FlightFocusLost,
 		ViewShift:      b.ViewShift,
-		PointerPressed: (b.LeftMouse && !p.LeftMouse) || (b.RightMouse && !p.RightMouse),
+		PointerPressed: (b.LeftMouse && !p.LeftMouse) || rightPressed,
 		Selector1:      (b.LeftMouse && !p.LeftMouse) || (b.Space && !p.Space),
-		Selector2:      (b.RightMouse && !p.RightMouse) || (b.Enter && !p.Enter),
+		Selector2:      rightPressed || (b.Enter && !p.Enter),
 		Enter:          b.Enter && !p.Enter, Cancel: b.Escape && !p.Escape, Quit: b.AltQ && !p.AltQ, Close: b.Close && !p.Close,
 		Left: b.Left && !p.Left, Right: b.Right && !p.Right, Up: b.Up && !p.Up, Down: b.Down && !p.Down, Backspace: b.Backspace && !p.Backspace && (b.Live == nil || !p.ControllerTarget),
 		Text: b.Text, X: b.X, Y: b.Y, Inside: b.Inside,

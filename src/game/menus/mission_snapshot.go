@@ -104,6 +104,7 @@ func copyFlight(r *FlightRuntime, m *state.InitializedMission, models snapshotMo
 	f.explosionVertices = slices.Clone(r.explosionVertices)
 	f.deathHistoryWorld = models.instances(r.deathHistoryWorld)
 	f.sceneAudio, f.rotorCommands = nil, nil
+	f.effectSources = nil                 // Rebuilt from the restored entities and active slots.
 	f.rotorHistory = flightRotorHistory{} // A restored branch supplies its current ownship pose.
 	// Retain admitted controls, but never capture queued physical edges,
 	// typematic deadlines or the host time origin belonging to another branch.
@@ -135,6 +136,7 @@ func (p *RenderingPreview) copyPointScene() (*RenderingPreview, error) {
 	n.PaletteState = copyValue(p.PaletteState)
 	n.ViewControls = copyValue(p.ViewControls)
 	n.Scene.Environment = p.Scene.Environment.Copy()
+	n.weatherClock = p.weatherClock.Copy()
 	n.Scene.InstanceFractions = maps.Clone(p.Scene.InstanceFractions)
 	n.Scene.GroundOwners, n.Scene.SkyMask = nil, nil
 	n.Scene.ExplosionVertices = slices.Clone(p.Scene.ExplosionVertices)

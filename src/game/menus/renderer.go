@@ -53,6 +53,13 @@ func (c *tickAccumulator) Advance(seconds float64, paused bool) int {
 }
 
 type WindowOptions struct {
+	GroundExperiment       bool // session only, never persisted
+	Port                   configuration.Config
+	transientRenderer      bool
+	graphicsStore          string
+	GPU                    configuration.GraphicsDevice
+	ControllerPointerSpeed int
+
 	OnStarted           func()
 	InstallDirectory    string
 	DrawFPSCPU          bool

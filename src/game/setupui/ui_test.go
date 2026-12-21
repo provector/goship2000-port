@@ -49,14 +49,15 @@ func TestMenuOwnershipInlinePresetsAndBack(t *testing.T) {
 	u.RevealDebug()
 	u.Menu.SetCurrentItem(4)
 	u.open("debug")
-	u.Table.Select(3, 0)
-	u.activate(3)
+	advanced := settingRow(t, u, "advanced")
+	u.Table.Select(advanced, 0)
+	u.activate(advanced)
 	if u.menu != "advanced" {
 		t.Fatal(u.menu)
 	}
 	u.activate(0)
 	r, _ := u.Table.GetSelection()
-	if u.menu != "debug" || r != 3 {
+	if u.menu != "debug" || r != advanced {
 		t.Fatal("parent focus", u.menu, r)
 	}
 	u.back()
@@ -64,17 +65,11 @@ func TestMenuOwnershipInlinePresetsAndBack(t *testing.T) {
 		t.Fatal("main focus")
 	}
 	u.open("graphics")
-	u.activate(1)
-	list := u.App.GetFocus().(*tview.List)
-	list.SetCurrentItem(0)
-	list.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, 0), func(p tview.Primitive) { u.App.SetFocus(p) })
+	selectResolution(t, u, "1", "320x200")
 	if u.popup || u.Doc.Config.Runtime.SimulationRenderScale != 1 {
 		t.Fatal("render cycle")
 	}
-	u.activate(1)
-	list = u.App.GetFocus().(*tview.List)
-	list.SetCurrentItem(1)
-	list.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, 0), func(p tview.Primitive) { u.App.SetFocus(p) })
+	selectResolution(t, u, "2", "640x480")
 	if u.Doc.Config.Runtime.SimulationRenderScale != 2 {
 		t.Fatal("cycle back")
 	}

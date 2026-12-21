@@ -86,3 +86,47 @@ func TestPairInversionHiddenAndNone(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestGPSRetainsOnlyOwnedAxesOnTheSameDevice(t *testing.T) {
+	for _, disruption := range []string{"none", "focus", "disconnect", "mapping"} {
+		t.Run(disruption, func(t *testing.T) {
+			c, b := liveFixture()
+			l := NewLive(c, b)
+			raw := b.s.States[42]
+			raw.Axes[1] = .7 // already deflected at initial connection: blocked
+			l.PollFlight("flight", true, false)
+			raw.Axes[0] = .6 // previously neutral: owned
+			before := l.PollFlight("flight", true, false)
+			if !before.Bound[0] || before.Bound[1] {
+				t.Fatal(before)
+			}
+			m := l.PollFlightGPS("map", true, false, GPSEnter)
+			if m.Bound[0] || m.Bound[1] {
+				t.Fatal("map pointer inherited flight motion", m)
+			}
+			switch disruption {
+			case "focus":
+				l.PollFlight("map/unfocused", false, false)
+				l.PollFlight("map", true, false)
+			case "disconnect":
+				d := b.s.Devices
+				b.s.Devices = nil
+				l.PollFlight("map", true, false)
+				b.s.Devices = d
+				l.PollFlight("map", true, false)
+			case "mapping":
+				p := l.Config.Profiles["saved"]
+				v := p.Bindings["flight.pitch"]
+				v.Invert = !v.Invert
+				p.Bindings["flight.pitch"] = v
+				l.PollFlight("map", true, false)
+				v.Invert = !v.Invert
+				p.Bindings["flight.pitch"] = v
+			}
+			out := l.PollFlightGPS("flight", true, false, GPSLeave)
+			if out.ReturnedFromGPS != (disruption == "none") || out.Bound[0] != (disruption == "none") || out.Bound[1] {
+				t.Fatal(out)
+			}
+		})
+	}
+}

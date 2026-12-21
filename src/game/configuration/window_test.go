@@ -10,7 +10,7 @@ import (
 )
 
 func TestWindowModeCompatibilityAndShortcutIndependence(t *testing.T) {
-	if !slices.Equal(WindowChoices(), []string{"640x480", "800x600", "1024x768", "1280x1024", "Borderless F", "FullScreen"}) {
+	if !slices.Equal(WindowChoices(), []string{"640x480", "800x600", "1024x768", "1280x1024", "1600x1200", "Borderless F", "Fullscreen"}) {
 		t.Fatal(WindowChoices())
 	}
 	for _, oldFull := range []bool{false, true} {
@@ -62,5 +62,31 @@ func TestWindowModeCompatibilityAndShortcutIndependence(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestIndependentSimulationAndOutput1600(t *testing.T) {
+	c := Config{Runtime: Defaults()}
+	if err := c.SetWindowChoice("1600x1200"); err != nil || c.WindowMode() != Windowed || c.WindowWidth != 1600 || c.WindowHeight != 1200 || c.Runtime != Defaults() {
+		t.Fatal(err)
+	}
+	for _, mode := range DisplayResolutions() {
+		if err := c.Runtime.SetResolution(mode); err != nil || c.WindowWidth != 1600 || c.WindowHeight != 1200 || c.Runtime.SimulationResolution != mode {
+			t.Fatal(mode, err)
+		}
+	}
+	if c.SetWindowChoice("400x300") == nil || c.Runtime.SetResolution("1600x1199") == nil {
+		t.Fatal("accepted unsupported size")
+	}
+}
+
+func TestGraphicsTextMigration(t *testing.T) {
+	ui := DefaultText()
+	ui["render_scale"].Choices["1024x768"] = ChoiceText{Label: "1024x768 (Experimental)"}
+	ui["render_scale"].Choices["1280x1024"] = ChoiceText{Label: "My display"}
+	ui["floating"].Choices["on"] = ChoiceText{Label: "On (Experimental)"}
+	refreshStockText(ui)
+	if ui["render_scale"].Choices["1024x768"].Label != "1024x768" || ui["render_scale"].Choices["1280x1024"].Label != "My display" || ui["floating"].Choices["on"].Label != "On" {
+		t.Fatal(ui["render_scale"], ui["floating"])
 	}
 }

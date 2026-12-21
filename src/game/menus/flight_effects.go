@@ -38,10 +38,18 @@ func (v *RenderingPreview) effectListener(viewer *ReplayViewer) sounds.FlightLis
 	return l
 }
 
+// Positive owners through the last generation belong to individual projectiles.
+// The player bay and each short-burst emitter need stable, separate voices.
+const (
+	projectileGenerations = 1 << 24
+	baySoundOwner         = 1 + combat.SlotCount*projectileGenerations
+	firstBurstOwner       = baySoundOwner + 1
+)
+
 func (r *FlightRuntime) projectileSoundOwner(slot int) int {
 	// Slot indices are recycled; the generation separates an old release tail
 	// from a new occupant even if both changes arrive in one presentation.
-	return 1 + slot + combat.SlotCount*int(r.projectileGeneration[slot]&0xffffff)
+	return 1 + slot + combat.SlotCount*int(r.projectileGeneration[slot]&(projectileGenerations-1))
 }
 
 func (v *RenderingPreview) combatOccurrence(e combat.Event) sounds.FlightOccurrence {
@@ -97,6 +105,9 @@ func (v *RenderingPreview) combatOccurrence(e combat.Event) sounds.FlightOccurre
 				}
 			}
 		}
+		if q.Action == sounds.ShortRelease {
+			q.Owner = firstBurstOwner + int(s.Shooter)
+		}
 	}
 	if e.SoundSubject > 0 && v.Initialized != nil && e.SoundSubject <= len(v.Initialized.Entities) {
 		subject := v.Initialized.Entities[e.SoundSubject-1]
@@ -110,7 +121,7 @@ func (v *RenderingPreview) combatOccurrence(e combat.Event) sounds.FlightOccurre
 }
 
 func (v *RenderingPreview) bayToggleSound() sceneAudioCommand {
-	q := sounds.FlightOccurrence{Action: sounds.BayToggled}
+	q := sounds.FlightOccurrence{Action: sounds.BayToggled, Owner: baySoundOwner}
 	if s := v.Flight.State; s != nil {
 		q.Source.World = [3]int32{int32(s.Pose.H0), int32(s.Pose.Height), int32(s.Pose.H1)}
 	}

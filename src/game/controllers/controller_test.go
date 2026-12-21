@@ -44,6 +44,8 @@ func TestCaptureFreshThrottleJitterHeldAndDigitalAxis(t *testing.T) {
 	}
 	c = NewCapture("menu.selector1", s)
 	s.Buttons[15] = true
+	c.Update(s)
+	s.Buttons[15] = false
 	b, ok = c.Update(s)
 	if !ok || b.Control.Index != 15 {
 		t.Fatal("higher control lost", b)
@@ -220,7 +222,7 @@ func TestControlsPersistenceMissingDiscardAtomicConflictRollback(t *testing.T) {
 	}
 }
 func TestCorruptNewerReadOnlyAndIndependentProfiles(t *testing.T) {
-	for _, raw := range []string{`null`, `{}`, `{"version":5,"profiles":{}}`, `{"version":1,"profiles":null}`, `broken`} {
+	for _, raw := range []string{`null`, `{}`, `{"version":7,"profiles":{}}`, `{"version":1,"profiles":null}`, `broken`} {
 		p := filepath.Join(t.TempDir(), Filename)
 		os.WriteFile(p, []byte(raw), 0600)
 		if _, e := Load(p); e == nil {
@@ -268,10 +270,13 @@ func TestHatDiagonalAndHeldHatMustCentre(t *testing.T) {
 	s.Hats[0] = 0
 	c.Update(s)
 	s.Hats[0] = 3
+	c.Update(s)
+	s.Hats[0] = 0
 	b, done := c.Update(s)
 	if !done || b.Control.Direction != 3 || b.Control.String() != "Hat 1 Up-Right" {
 		t.Fatal("diagonal not discrete", b, done)
 	}
+	s.Hats[0] = 3
 	if !b.Control.Held(s) {
 		t.Fatal("diagonal not held")
 	}

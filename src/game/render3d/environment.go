@@ -21,6 +21,7 @@ type EnvironmentState struct {
 	PulseAmplitude byte
 	PulseVisible   bool
 	noise          []uint16
+	eventStart     uint16 // Display ramp origin only. Excluded from the historical state encoding.
 }
 
 // EffectiveEnvironmentFlags follows GS launch8ca:0955..096b: visibility changes
@@ -103,6 +104,9 @@ func (e *EnvironmentState) step(graphics byte, weather bool, phase uint16, compa
 		switch e.Prefix {
 		case "PHIL":
 			if e.Switches&0x100 != 0 && e.Phase&0xff == 0 {
+				if e.PixelSeed == 0 {
+					e.eventStart = phase
+				}
 				e.PixelSeed = e.draw()
 				if e.PixelSeed&1 != 0 {
 					e.PixelSeed = 0
@@ -136,6 +140,7 @@ func (e *EnvironmentState) step(graphics byte, weather bool, phase uint16, compa
 					e.PulseDraw = e.draw()
 				}
 			} else if e.Switches&0x100 != 0 && e.Phase&0x1ff == 0 && e.draw()&2 != 0 {
+				e.eventStart = phase
 				e.PulseRemaining = uint16(byte(e.draw())) + uint16(byte(e.draw())) + 255
 			}
 		}
@@ -195,4 +200,42 @@ func (e *EnvironmentState) applyPalette(rgb []byte) {
 			}
 		}
 	}
+}
+
+// Precipitation reports a published burst without consuming its generator.
+// EventWindow reports native weather age and time left in DA units.
+// In PHIL the next eligibility bit is already in the published register.
+// Adjacent wet blocks share one ramp, with no second random draw.
+func (e *EnvironmentState) EventWindow() (age, left uint16) {
+	age = e.Phase - e.eventStart
+	if e.Prefix == "PHIL" {
+		left = 256 - (e.Phase & 255)
+		if e.RNG&2 == 0 {
+			left += 256
+		}
+	} else {
+		left = e.PulseRemaining
+	}
+	return
+}
+
+func (e *EnvironmentState) Precipitation() bool { return e != nil && len(e.noise) > 0 }
+
+// WeatherCoverage publishes source7402's write multiplicity without advancing
+// the logical generator. Each nonzero LFSR cycle has 65535 distinct positions,
+// well above the longest burst (8191). Preserve duplicates in restored inputs.
+func (s *Scene) WeatherCoverage(counts []byte) bool {
+	e := s.Environment
+	if e == nil || len(e.noise) == 0 {
+		return false
+	}
+	counts = counts[:64000]
+	clear(counts)
+	limit := uint16(s.view().Bounds.Bottom * 320)
+	for _, at := range e.noise {
+		if at < limit {
+			counts[at]++
+		}
+	}
+	return true
 }

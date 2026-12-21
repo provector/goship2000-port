@@ -97,7 +97,7 @@ func presentationRun(t *testing.T, mode string, fps int) presentationResult {
 func TestActualMissionPresentationSchedules(t *testing.T) {
 	var baseline presentationResult
 	for _, mode := range []string{"stepped", "smooth"} {
-		for _, fps := range []int{30, 60, 144} {
+		for _, fps := range []int{30, 60, 120, 144, 240} {
 			t.Run(fmt.Sprintf("%s-%d", mode, fps), func(t *testing.T) {
 				got := presentationRun(t, mode, fps)
 				t.Logf("physics_steps=%d visual_steps=%d authoritative_sha256=%x canonical_world_sha256=%x palette_sha256=%x", got.steps, got.visual, sha256.Sum256(got.authoritative), sha256.Sum256(got.world), sha256.Sum256(got.palette))
@@ -118,6 +118,35 @@ func TestActualMissionPresentationSchedules(t *testing.T) {
 					t.Fatal("active palette depends on draw schedule/presentation mode")
 				}
 			})
+		}
+	}
+}
+
+func TestExtendedRateCameraInterpolation(t *testing.T) {
+	c := mastFixture(t, 0, "pass")
+	jFinishFade(t, c)
+	p := c.Rendering
+	p.presentation.mode = "smooth"
+	if err := c.AdvanceRendering(.15); err != nil {
+		t.Fatal(err)
+	}
+	// Sample a single moving logical interval, retaining the fractional
+	// camera positions consumed by the hardware projection.
+	p.Scene.FloatingGeometry = true
+	for _, rate := range []int{30, 60, 120, 144, 240} {
+		type pose struct {
+			c render3d.Camera
+			f render3d.PoseFraction
+		}
+		unique := make(map[pose]bool)
+		for n := 0; n*10 < rate; n++ {
+			p.presentation.alpha = float64(n*10) / float64(rate)
+			scene, _ := p.presentationInputs()
+			unique[pose{scene.Camera, scene.CameraFraction}] = true
+		}
+		t.Logf("%d fps, %d distinct camera inputs", rate, len(unique))
+		if len(unique) != (rate+9)/10 {
+			t.Fatal("duplicate presentation pose")
 		}
 	}
 }

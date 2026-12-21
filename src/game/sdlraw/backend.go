@@ -32,25 +32,25 @@ type Backend struct {
 	open                      func(int32) uintptr
 	close                     func(uintptr)
 	instance                  func(int32) int32
-	name, path                func(int32) uintptr
-	serial                    func(uintptr) uintptr
+	name, path                func(int32) *byte
+	serial                    func(uintptr) *byte
 	vendor, product, revision func(int32) uint16
 	axes, buttons, hats       func(uintptr) int32
 	axis                      func(uintptr, int32) int16
 	button, hat               func(uintptr, int32) uint8
-	getError                  func() uintptr
+	getError                  func() *byte
 	wasInit                   func(uint32) uint32
 	attached                  func(uintptr) int32
 	getGUID                   func(int32) guid
 }
 
-func cstr(p uintptr) string {
-	if p == 0 {
+func cstr(p *byte) string {
+	if p == nil {
 		return ""
 	}
 	b := make([]byte, 0, 64)
 	for i := uintptr(0); i < 4096; i++ {
-		c := *(*byte)(unsafe.Pointer(p + i))
+		c := *(*byte)(unsafe.Add(unsafe.Pointer(p), i))
 		if c == 0 {
 			break
 		}

@@ -56,7 +56,17 @@ func (p *capturePanel) Draw(s tcell.Screen) {
 		prompt = c.capture.Prompt
 	}
 	wrapped(prompt, yellow, amber)
-	line("", yellow, amber)
+	if c.capture != nil && p.u.graphical {
+		if p.u.pad.opening {
+			line("Release A to begin.", yellow, amber)
+		} else if c.capture.InProgress() {
+			line("Input in progress", yellow, amber)
+		} else {
+			line(fmt.Sprintf("Wait %d s to cancel", c.seconds), yellow, amber)
+		}
+	} else {
+		line("", yellow, amber)
+	}
 	esc := "Esc: cancel (keep old)"
 	if c.wizard {
 		esc = "Esc: skip (keep old)"

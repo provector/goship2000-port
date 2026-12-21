@@ -70,6 +70,36 @@ func (font *BitmapFont) Measure(raw []byte) int {
 	return width
 }
 
+// HorizontalInk returns the inclusive ink bounds of transparent text relative
+// to the same origin used by Draw. Advance includes blank edge columns.
+func (font *BitmapFont) HorizontalInk(raw []byte) (left, right int, ok bool) {
+	raw = beforeNUL(raw)
+	x := 0
+	for i, b := range raw {
+		glyph, found := font.glyphs[b]
+		if !found {
+			continue
+		}
+		columns := glyph.Advance
+		if i+1 < len(raw) {
+			columns -= font.Metrics.Spacing
+		}
+		for col := 0; col < columns; col++ {
+			for row := 0; row < font.Metrics.Height; row++ {
+				if font.Mask.ColorIndexAt(glyph.Rect[0]+col, glyph.Rect[1]+row) != 0 {
+					if !ok {
+						left, ok = x+col, true
+					}
+					right = x + col
+					break
+				}
+			}
+		}
+		x += glyph.Advance
+	}
+	return
+}
+
 func (font *BitmapFont) Draw(dst []byte, raw []byte, x, y, foreground, background, flags int) error {
 	return font.DrawClipped(dst, raw, x, y, foreground, background, flags, [4]int{0, 0, 320, 200})
 }

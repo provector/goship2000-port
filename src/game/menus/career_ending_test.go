@@ -3,7 +3,10 @@ package menus
 import (
 	"bytes"
 	"encoding/binary"
+	"gunship2000-assets/game/configuration"
 	gamestate "gunship2000-assets/game/state"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -22,6 +25,63 @@ func captureCareerPage(t *testing.T, c *FrontEnd, name string) {
 		if err := writeIndexedFrame(filepath.Join(out, name+".png"), c.Frame(false), a.Palettes[palette], c.Office.Assets.Root, nil); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func checkCareerEndArtwork(t *testing.T, c *FrontEnd, name string) {
+	t.Helper()
+	c.CareerEndPresentation = configuration.CareerEndOriginal
+	original, err := c.RenderRGBA(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := c.Debrief.feedbackRetirement()
+	c.CareerEndPresentation = configuration.CareerEndPort
+	art := c.careerEndArtwork()
+	port, err := c.RenderRGBA(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec != "rank" && spec != "service" {
+		if art != nil || !bytes.Equal(original.Pix, port.Pix) {
+			t.Fatal("unrelated page changed")
+		}
+		return
+	}
+	if art == nil {
+		t.Fatal("career artwork is missing")
+	}
+	var panel image.Rectangle
+	c.drawDebrief(&panel)
+	if panel.Empty() || panel.Min.Y >= 166 {
+		t.Fatal("retirement text panel missing", panel)
+	}
+	for y := 0; y < 200; y++ {
+		for x := 0; x < 320; x++ {
+			want := art.At(x, y)
+			if image.Pt(x, y).In(panel) || y >= 191 {
+				want = original.At(x, y)
+			}
+			if port.At(x, y) != want {
+				t.Fatalf("pixel at %d,%d does not match the selected background or original UI", x, y)
+			}
+		}
+	}
+	if out := os.Getenv("GS2000_TEST_W66_FRAMES"); out != "" {
+		writeCareerRGBA(t, filepath.Join(out, name+"-original.png"), original)
+		writeCareerRGBA(t, filepath.Join(out, name+"-port.png"), port)
+	}
+}
+
+func writeCareerRGBA(t *testing.T, path string, frame image.Image) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, frame); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -177,6 +237,10 @@ func TestPositiveCareerEndingThroughDebrief(t *testing.T) {
 			for i := 0; i < 25 && c.Screen == ScreenDebrief; i++ {
 				c.Debrief.Tick = 400
 				if c.Debrief.Page == "crew" {
+					c.CareerEndPresentation = configuration.CareerEndPort
+					if c.careerEndArtwork() != nil {
+						t.Fatal("artwork replaced crew awards")
+					}
 					c.Debrief.CrewSelection = len(c.Debrief.Pending.Proposal.Result.Recommendations)
 				}
 				if c.Debrief.Page == "feedback" {
@@ -187,6 +251,7 @@ func TestPositiveCareerEndingThroughDebrief(t *testing.T) {
 					}
 					t.Logf("page %s text %q music %x score %d total %d rank %v status %v packed %d", c.Debrief.Scene, msg, prop.Result.MusicCue, prop.Score.Score, prop.AcceptedPilot.Statistics.CareerScore, prop.AcceptedPilot.Rank, prop.AcceptedPilot.Status, prop.AcceptedPilot.Statistics.MissionCampaignCounter)
 					captureCareerPage(t, c, tc.name)
+					checkCareerEndArtwork(t, c, tc.name)
 				}
 				act(t, c, Actions{Enter: true})
 				act(t, c, Actions{})

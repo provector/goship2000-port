@@ -59,10 +59,14 @@ func PackPrepared(loose, dest string) error {
 	if _, err = canonicalLogicalResourceDataMode(r, &m, true); err != nil {
 		return err
 	}
+	profile, err := LogicalResourceProfile(loose)
+	if err != nil {
+		return err
+	}
 	if err = os.Mkdir(dest, 0700); err != nil {
 		return err
 	}
-	c := packCatalog{Version: 1, Files: map[string]*packedFile{}, Omitted: map[string]leafProof{}}
+	c := packCatalog{Version: packFormatVersion, Files: map[string]*packedFile{}, Omitted: map[string]leafProof{}}
 	for p, proof := range r.canonical {
 		if !used[p] {
 			c.Omitted[p] = proof
@@ -150,6 +154,16 @@ func PackPrepared(loose, dest string) error {
 			}
 			c.Files[p] = item
 		}
+		if pack == 0 {
+			member, err := w.CreateHeader(&zip.FileHeader{Name: packProfileName, Method: zip.Store})
+			if err == nil {
+				_, err = io.WriteString(member, profile)
+			}
+			if err != nil {
+				f.Close()
+				return err
+			}
+		}
 		err = w.Close()
 		if err == nil {
 			err = f.Sync()
@@ -189,6 +203,5 @@ func PackPrepared(loose, dest string) error {
 			return err
 		}
 	}
-	_, err = LogicalResourceProfile(dest)
-	return err
+	return VerifyPreparedProfile(dest)
 }

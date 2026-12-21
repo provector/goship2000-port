@@ -29,12 +29,18 @@ The following former exported Go string constants described implementation decis
 
 ## Development entry points and source organization
 
+- `src/game/cockpit/longbow.go`, `Assets.PrepareLongbow`. GL5g supplied the intermediate LB tile bank that feeds the Concept 5 assembly.
+- `src/game/glterrain/palette.go`, `Device.Lighting`. GL5d established the indexed path retained for longer custom Limited ramps.
+
 - `src/game/menus/flight_key_chords.go` groups `pauseChord` and `utilityKeyChords.sample`, formerly in `r11_pause.go` and `r4_key_chords.go`. These physical keyboard latches stay outside the recorded input stream.
 - `src/internal/branding` owns the product title, application version and selected build flavor. `diagnostics.MissionContext` stores the originating session version/flavor, including across interrupted sessions. Older journals report unknown for missing fields.
 - DEBUG enables the disposable scenario, inspection and capture entry points and optional input trace. Both flavors use the same compiler optimization, playback verification, gameplay implementation, player controls, reporting, logging, integrity checks and SETUP DEBUG page. Ordinary DEBUG launches leave frame capture and input tracing inactive. Shared diagnostic methods reachable from tests remain package-private where originally private.
 - The former development launch filenames remain identifiable under `src/game/development*`. `*_test.go` files, including fault injection and benchmarks, stay outside ordinary builds. Standalone film verification, migration, import and preparation commands remain operational maintenance tools in PROD.
 
 ## Test and fixture index
+
+- `src/game/menus/visibility_flight.go`, `visibilityFlights`. W8.4 added close inspection routes in unmodified prepared cells.
+- `tests/scripts/weather-effects/runner.go`, `main`. GL5i introduced the private launcher. Mission selection and scheduling belong to the game.
 
 See [the test guide](../test/TESTING.md) and [the name and location map](../test/test-map.csv) for behavioral test names, source locations and externally supplied fixtures.
 

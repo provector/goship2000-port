@@ -1,6 +1,7 @@
 package configuration
 
 import (
+	"gunship2000-assets/internal/storeowner"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,10 +28,10 @@ func TestOwnershipIndependentAndOverlappingStores(t *testing.T) {
 	if e = os.MkdirAll(shared, 0700); e != nil {
 		t.Fatal(e)
 	}
-	for _, fn := range []func() (*os.File, error){
-		func() (*os.File, error) { return BeginOwnership(b, "installed", "", false) },
-		func() (*os.File, error) { return OwnOutput(filepath.Join(shared, "replays", "new.g2r")) },
-		func() (*os.File, error) { return OwnOutput(filepath.Dir(shared)) },
+	for _, fn := range []func() (*storeowner.Guard, error){
+		func() (*storeowner.Guard, error) { return BeginOwnership(b, "installed", "", false) },
+		func() (*storeowner.Guard, error) { return OwnOutput(filepath.Join(shared, "replays", "new.g2r")) },
+		func() (*storeowner.Guard, error) { return OwnOutput(filepath.Dir(shared)) },
 	} {
 		if f, e := fn(); e == nil {
 			f.Close()

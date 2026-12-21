@@ -129,3 +129,19 @@ func TestRunningRotorFirstCollectiveRetainsIdleVoice(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestSettledRotorCollectiveReduction(t *testing.T) {
+	// GS2 section 1:0812 passes AAF SAR 1. At the bottom of travel the
+	// audio driver must slow down even though the engine remains engaged.
+	state := &flight.State{Rotor: 1, Collective: 7}
+	p := &RenderingPreview{Flight: &FlightRuntime{State: state, Systems: flight.NewSystems([]int16{100}, []bool{true})}}
+	for _, key := range []int{0x101, 1, 1, 1, 0, 0, 0x100} {
+		p.applyFlightCommand(key, &cockpit.Assets{})
+	}
+	if got := p.TakeRotorCommands(); !reflect.DeepEqual(got, []uint16{1, 1, 0, 0, 0, 1, 3}) {
+		t.Fatalf("lower through 3, 2, 1, 0 and raise through 1, 2, 6: got %v", got)
+	}
+	if state.Rotor != 1 || state.Collective != 6 {
+		t.Fatal("audio changed flight state")
+	}
+}

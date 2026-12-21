@@ -24,6 +24,9 @@ type StartupPlayback struct {
 	remaining    float64
 	black        []byte
 	waitingAudio bool
+	creditFont   *assetdata.BitmapFont
+	creditPage   []byte
+	creditShade  int
 	AudioBusy    func(stage int) bool
 	titleActions [3]timedTitleAction
 	titleCount   int
@@ -109,6 +112,14 @@ func (p *StartupPlayback) Advance(seconds float64) {
 		}
 		budget = math.Max(0, budget-p.remaining)
 		stage := p.Assets.Stages[p.Stage]
+		if p.creditPage != nil {
+			if p.AudioBusy != nil && p.AudioBusy(p.Stage) {
+				p.waitingAudio = true
+				return
+			}
+			p.Skip()
+			return
+		}
 		if p.before {
 			p.Frame = p.pending
 			if p.Stage == 1 {
@@ -119,6 +130,12 @@ func (p *StartupPlayback) Advance(seconds float64) {
 		} else {
 			p.pending++
 			if p.pending == len(stage.Frames) {
+				if p.Stage == 1 && p.creditFont != nil {
+					p.creditPage = make([]byte, assetdata.StartupPixels)
+					p.creditShade = -1
+					p.remaining = creditSeconds
+					continue
+				}
 				// PLAYER drains logical audio after visuals, not the WAV release tail.
 				if p.AudioBusy != nil && p.AudioBusy(p.Stage) {
 					p.waitingAudio = true
@@ -148,7 +165,43 @@ func (p *StartupPlayback) Current() ([]byte, []byte) {
 		p.loadErr = err
 		return p.black, f.PaletteRGB6
 	}
+	if p.creditPage != nil {
+		return p.creditPixels(pixels), f.PaletteRGB6
+	}
 	return pixels, f.PaletteRGB6
+}
+
+const creditSeconds = 4.5
+
+// The final GST.PAN image is the unlettered landscape. Its sky uses the
+// gold-to-dark ramp 213..243; the original credit lettering settles at black.
+func (p *StartupPlayback) creditPixels(background []byte) []byte {
+	const steps = 8
+	shade := min(steps, max(0, int(math.Round(20*min(creditSeconds-p.remaining, p.remaining)))))
+	if shade == p.creditShade {
+		return p.creditPage
+	}
+	p.creditShade = shade
+	copy(p.creditPage, background)
+	for _, line := range []struct {
+		text string
+		y    int
+	}{
+		{"GOSHIP 2000", 40}, {"Go Version Port", 59},
+		{"Matthew Piekarski", 70}, {"PROVECTOR", 80},
+		{"Amiga Music", 99}, {"David Whittaker", 110},
+		{"Amiga Sound Programming", 129}, {"Chris Newcombe", 140},
+	} {
+		_ = p.creditFont.DrawCentered(p.creditPage, []byte(line.text), line.y, 0, 0, 0)
+	}
+	if shade < steps {
+		for i, bg := range background {
+			if p.creditPage[i] == 0 && bg >= 213 && bg <= 243 {
+				p.creditPage[i] = bg + byte((243-int(bg))*shade/steps)
+			}
+		}
+	}
+	return p.creditPage
 }
 
 func (c *FrontEnd) BeginStartup(assets *assetdata.StartupAssets) error {
@@ -159,6 +212,8 @@ func (c *FrontEnd) BeginStartup(assets *assetdata.StartupAssets) error {
 	if err != nil {
 		return err
 	}
+	// Font 5 matches the weight and mixed-case letterforms of the embedded credits.
+	playback.creditFont = c.Menus.Fonts[5]
 	c.Startup = playback
 	c.Screen = ScreenStartup
 	c.Highlight = -1
@@ -184,6 +239,8 @@ func (c *FrontEnd) releaseStartup() {
 		}
 		p.window = nil
 		p.black = nil
+		p.creditPage = nil
+		p.creditFont = nil
 		p.Assets = nil
 		p.AudioBusy = nil
 	}
@@ -276,6 +333,9 @@ func (c *FrontEnd) renderRGBA(pointer bool, reuse *image.RGBA) (*image.RGBA, err
 					return nil, err
 				}
 				q.capture(i, actual)
+				if c.crashLoadWindow() {
+					q.pointFrames[i] = crashPointFrame{c.renderingFrame(), c.CurrentPalette()}
+				}
 			}
 		}
 		if frame := q.draw(reuse); frame != nil {
@@ -288,6 +348,10 @@ func (c *FrontEnd) renderRGBA(pointer bool, reuse *image.RGBA) (*image.RGBA, err
 func (c *FrontEnd) composeRGBA(pointer bool, reuse *image.RGBA) (*image.RGBA, error) {
 	if c.Startup != nil && c.Startup.loadErr != nil {
 		return nil, c.Startup.loadErr
+	}
+
+	if art := c.careerEndArtwork(); art != nil {
+		return c.applySceneFade(c.careerEndFrame(art, reuse)), nil
 	}
 
 	var indexed []byte
@@ -307,11 +371,16 @@ func (c *FrontEnd) composeRGBA(pointer bool, reuse *image.RGBA) (*image.RGBA, er
 	if c.renderingPresented() && c.Rendering != nil && c.Rendering.Error != nil {
 		return nil, c.Rendering.Error
 	}
-	rgba, err := indexedFrameRGBAInto(indexed, c.CurrentPalette(), reuse)
-	if err != nil {
-		return nil, err
+	palette := c.CurrentPalette()
+	rgba := reuse
+	if !c.convertScene(rgba, indexed, palette) {
+		var err error
+		rgba, err = indexedFrameRGBAInto(indexed, palette, reuse)
+		if err != nil {
+			return nil, err
+		}
+		c.applySkyPresentation(rgba, indexed)
 	}
-	c.applySkyPresentation(rgba, indexed)
 	if c.usesLocalQuitUIPalette() {
 		// Keep startup/prebrief scenery in its own palette. The user-requested
 		// native modal policy resolves only this box through the Office UI palette.

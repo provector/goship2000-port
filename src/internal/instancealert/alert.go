@@ -20,7 +20,7 @@ func Show(err error) {
 
 // Startup waits for acknowledgment using the desktop facility independently of the game renderer.
 func Startup(component, message string) {
-	notify("GoShip 2000 — "+component+" startup failed", message, false)
+	notify("GoShip 2000 — "+component+" startup failed", "The application could not be started. Please try again.\n\n"+message, false)
 }
 
 func notify(caption, text string, warning bool) {

@@ -162,6 +162,9 @@ func AdvancedEligibility(a Action) (bool, string) {
 	if d, ok := DirectionByID(a.ID); ok {
 		return true, d.Reference
 	}
+	if a.ID == "window.graphics" || a.ID == "window.session_point" || a.ID == "window.save_mission" {
+		return true, a.Reference
+	}
 	ref, ok := originalKeyEvidence[a.ID]
 	if !ok {
 		return false, "No applicable documented default verified in retained manuals/reference; binding retained but hidden"
@@ -183,7 +186,9 @@ func AdvancedActions() []Action {
 			a.Keyboard = "H (GPS); Ctrl+H (flight)"
 			ref += "; Islands and Ice printed13/PDF14 direct commands"
 		}
-		a.Reference += "; eligible original default: " + ref
+		if ref != a.Reference {
+			a.Reference += "; eligible original default: " + ref
+		}
 		if a.Status == "deferred" {
 			a.Category = "Deferred"
 		}

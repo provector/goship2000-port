@@ -10,6 +10,9 @@ import "strings"
 // Unknown axes use a declared conservative centered fallback; SETUP's per-device
 // override provides explicit correction without changing the pilot's mode.
 func CollectiveSource(p Profile) (source, reason string) {
+	if hasSplit(p, "flight.collective") {
+		return "centered", "split analogue control"
+	}
 	if p.CollectiveSource == "centered" || p.CollectiveSource == "slider" {
 		return p.CollectiveSource, "selected-profile override"
 	}

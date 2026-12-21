@@ -10,20 +10,36 @@ import (
 // a live terminal resize changes both its parent and actual column widths.
 // tview has maximum/expansion widths, not minimum widths; the always-evaluated
 // first row supplies each column's minimum without adding a dummy column.
-type widthTable struct{ *tview.Table }
+type widthTable struct {
+	*tview.Table
+	axisEditor bool
+}
 
 func (t *widthTable) Draw(s tcell.Screen) {
 	_, _, width, _ := t.GetInnerRect()
 	n := t.GetColumnCount()
-	if n > 0 && n <= 3 && width >= n*2 {
-		available := width - (n - 1) // tview's one-cell inter-column gutters; no scrollbar.
+	if n > 0 && n <= 4 && width >= n*2 {
+		available := width - (n - 1) // tview's one-cell inter-column gutters.
 		sizes := []int{available}
-		if n == 2 {
+		switch {
+		case t.axisEditor:
+			action := max(22, (33*available+50)/100)
+			deadzone := max(axisSliderMinBar+axisSliderPrefix, (34*available+50)/100)
+			invert := 0
+			if n == 4 {
+				invert = max(6, (8*available+50)/100)
+			}
+			assignment := available - action - invert - deadzone
+			sizes = []int{action, assignment, deadzone}
+			if n == 4 {
+				sizes = []int{action, assignment, invert, deadzone}
+			}
+		case n == 2:
 			sizes = []int{(available + 1) / 2, available / 2}
+		case n == 3:
+			sizes = []int{available / 3, (available + 1) / 3, (available + 2) / 3}
 		}
-		if n == 3 {
-			sizes = []int{(available + 1) / 2, available / 4, available - (available+1)/2 - available/4}
-		}
+
 		for row := 0; row < t.GetRowCount(); row++ {
 			for col, w := range sizes {
 				c := t.GetCell(row, col)
@@ -31,6 +47,12 @@ func (t *widthTable) Draw(s tcell.Screen) {
 					continue
 				}
 				c.SetMaxWidth(w).SetExpansion(0)
+				if label, ok := c.Reference.(combinationLabel); ok {
+					c.SetText(label.fit(w))
+				}
+				if slider, ok := c.Reference.(axisSlider); ok {
+					c.SetText(slider.text(w - axisSliderPrefix - axisSliderRightMargin))
+				}
 				if row == 0 {
 					raw := strings.TrimRight(c.Text, " ")
 					c.SetText(raw + strings.Repeat(" ", max(0, w-tview.TaggedStringWidth(raw))))
@@ -80,9 +102,27 @@ func (t *widthTable) Draw(s tcell.Screen) {
 		}
 	}
 }
-func fullWidthTable(t *tview.Table) *widthTable { t.SetEvaluateAllRows(true); return &widthTable{t} }
+func fullWidthTable(t *tview.Table, axisEditor bool) *widthTable {
+	t.SetEvaluateAllRows(true)
+	return &widthTable{Table: t, axisEditor: axisEditor}
+}
 
 const namedHeader = "setup:named-columns"
+
+type combinationLabel string
+
+var shortInputs = strings.NewReplacer("Button ", "B", "Axis ", "A", "Hat ", "H")
+
+func (label combinationLabel) fit(width int) string {
+	s := string(label)
+	if len(s) <= width {
+		return s
+	}
+	if short := shortInputs.Replace(s); len(short) <= width {
+		return short
+	}
+	return "Pair..." // Selected-row help always shows the complete binding.
+}
 
 type categoryHeader string
 

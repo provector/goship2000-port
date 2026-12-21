@@ -81,11 +81,17 @@ func TestSDLRawVirtualLifecycleWithoutVideo(t *testing.T) {
 	negative := controllers.NewCapture("flight.roll_left", snap.States[id])
 	setAxis(d.ptr, 0, -32768)
 	snap, _ = b.Poll()
+	negative.Update(snap.States[id])
+	setAxis(d.ptr, 0, 0)
+	snap, _ = b.Poll()
 	left, ok := negative.Update(snap.States[id])
 	if !ok || left.Control.Sign != -1 {
 		t.Fatal("native negative endpoint")
 	}
+	setAxis(d.ptr, 0, -32768)
+	snap, _ = b.Poll()
 	positive := controllers.NewCapture("flight.roll_right", snap.States[id])
+	positive.SuppressAxis(0, left.Control.Rest)
 	setAxis(d.ptr, 0, 32767)
 	snap, _ = b.Poll()
 	if _, done := positive.Update(snap.States[id]); done {
@@ -95,6 +101,9 @@ func TestSDLRawVirtualLifecycleWithoutVideo(t *testing.T) {
 	snap, _ = b.Poll()
 	positive.Update(snap.States[id])
 	setAxis(d.ptr, 0, 32767)
+	snap, _ = b.Poll()
+	positive.Update(snap.States[id])
+	setAxis(d.ptr, 0, 0)
 	snap, _ = b.Poll()
 	right, ok := positive.Update(snap.States[id])
 	if !ok || right.Control.Sign != 1 {
@@ -135,7 +144,7 @@ func TestSDLVirtualFeedsReadOnlyGameSession(t *testing.T) {
 	reg(&detach, "SDL_JoystickDetachVirtual")
 	reg(&setAxis, "SDL_JoystickSetVirtualAxis")
 	reg(&setButton, "SDL_JoystickSetVirtualButton")
-	index := attach(0, 4, 8, 1)
+	index := attach(0, 4, 24, 1)
 	if index < 0 {
 		t.Fatal(cstr(b.getError()))
 	}
@@ -153,7 +162,9 @@ func TestSDLVirtualFeedsReadOnlyGameSession(t *testing.T) {
 	id := b.instance(index)
 	dev := b.devices[id]
 	p := controllers.Profile{ID: "raw", Device: dev.info, CollectiveMode: "absolute", Bindings: map[string]controllers.Binding{"flight.roll": {Kind: "axis", Axis: 0}, "flight.pitch": {Kind: "axis", Axis: 1, Invert: true}, "flight.collective": {Kind: "axis", Axis: 2}, "menu.selector1": {Kind: "control", Control: &controllers.Control{Kind: "button", Index: 0}}}}
-	live := controllers.NewLive(controllers.Config{Version: 2, Selected: "raw", Profiles: map[string]controllers.Profile{"raw": p}}, b)
+	// A separately exposed extra raw button can modify the ordinary selector.
+	p.Bindings["flight.hover"] = controllers.Binding{Kind: "control", Control: &controllers.Control{Kind: "button", Index: 0, Modifier: &controllers.Control{Kind: "button", Index: 23}}}
+	live := controllers.NewLive(controllers.Config{Version: 6, Selected: "raw", Profiles: map[string]controllers.Profile{"raw": p}}, b)
 	live.Poll("office", true)
 	setAxis(dev.ptr, 0, 16384)
 	setAxis(dev.ptr, 1, -32768)
@@ -166,6 +177,19 @@ func TestSDLVirtualFeedsReadOnlyGameSession(t *testing.T) {
 	got = live.Poll("flight", true)
 	if got.Down["menu.selector1"] || got.Axes[0] != 0 {
 		t.Fatal("context rearm", got)
+	}
+	setButton(dev.ptr, 0, 0)
+	setButton(dev.ptr, 23, 1)
+	live.Poll("flight", true)
+	setButton(dev.ptr, 0, 1)
+	got = live.Poll("flight", true)
+	if !got.Down["flight.hover"] || got.Down["menu.selector1"] {
+		t.Fatal("raw extra button chord", got)
+	}
+	setButton(dev.ptr, 23, 0)
+	got = live.Poll("flight", true)
+	if got.Down["flight.hover"] || got.Down["menu.selector1"] {
+		t.Fatal("raw modifier released first", got)
 	}
 	detach(index)
 	attached = false

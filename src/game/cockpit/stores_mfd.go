@@ -51,7 +51,7 @@ func (a *Assets) storesMFD(dst []byte, d Definition, secondary bool, in Inputs) 
 		for y := top; y <= bottom; y++ {
 			for x := left; x <= right; x++ {
 				at := y*320 + x
-				PutLogical(dst, at, a.ScenePresentation.ConfirmationRemap[dst[at]]+0x15)
+				PutLogical(dst, at, a.ScenePresentation.ConfirmationRemap[readLogical(dst, at)]+0x15)
 			}
 		}
 	}

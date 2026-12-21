@@ -94,7 +94,7 @@ func TestOriginalInstallationDiscoveryAndSave(t *testing.T) {
 			}
 			u := open()
 			display(u, "Choose Steam, GOG or Custom")
-			u.activate(1)
+			u.activate(settingRow(t, u, "original"))
 			press := func(k tcell.Key) {
 				u.App.GetFocus().InputHandler()(tcell.NewEventKey(k, 0, 0), func(p tview.Primitive) { u.App.SetFocus(p) })
 			}
@@ -107,7 +107,7 @@ func TestOriginalInstallationDiscoveryAndSave(t *testing.T) {
 			if u.popup || u.Doc.Config.OriginalSource != configuration.OriginalUnselected || !bytes.Equal(before, read()) {
 				t.Fatal("cancel changed preference")
 			}
-			u.activate(1)
+			u.activate(settingRow(t, u, "original"))
 			press(tcell.KeyEnter)
 			press(tcell.KeyEnter) // Apply, including focus on the default Steam choice
 			if u.popup {

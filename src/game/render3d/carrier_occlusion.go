@@ -22,9 +22,9 @@ type carrierDepth struct {
 }
 
 type carrierPixel struct {
-	i                 int
-	inverse           float32
-	ink, owner, style byte
+	i                       int
+	inverse                 float32
+	ink, owner, style, band byte
 }
 
 // Reciprocal camera depth is affine across a projected planar primitive.
@@ -120,6 +120,9 @@ func (f *frame) protectCarrierPixels(bounds Rect) {
 				continue
 			}
 			q := carrierPixel{i: i, ink: f.dst[i], inverse: d.inverse[i]}
+			if f.haze != nil {
+				q.band = f.haze.band[i]
+			}
 			if f.scene.SkyMask != nil {
 				q.owner = f.scene.SkyMask[i]
 			}
@@ -133,6 +136,9 @@ func (f *frame) protectCarrierPixels(bounds Rect) {
 func (f *frame) restoreCarrierPixels() {
 	for _, q := range f.deck.saved {
 		f.dst[q.i] = q.ink
+		if f.haze != nil {
+			f.haze.band[q.i] = q.band
+		}
 		f.deck.inverse[q.i] = q.inverse
 		if f.scene.SkyMask != nil {
 			f.scene.SkyMask[q.i] = q.owner

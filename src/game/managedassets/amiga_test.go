@@ -146,3 +146,66 @@ func TestOptionalAudioLifecycle(t *testing.T) {
 		}
 	})
 }
+
+func TestW65FreshMediaAndMusicOnlyReuse(t *testing.T) {
+	for _, kind := range []string{"LHA", "ADF"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			data := filepath.Join(root, "data")
+			dir := filepath.Join(root, "original")
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			files := map[string]string{"original.lha": "GOSHIP_AMIGA_LHA"}
+			if kind == "ADF" {
+				files = map[string]string{"one.adf": "GOSHIP_AMIGA_ADF_FRONT", "three.adf": "GOSHIP_AMIGA_ADF_FLIGHT"}
+			}
+			for name, variable := range files {
+				src := os.Getenv(variable)
+				if src == "" {
+					t.Skip("requires private " + variable)
+				}
+				b, err := os.ReadFile(src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = os.WriteFile(filepath.Join(dir, name), b, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			paths := configuration.Paths{Directory: root, Assets: filepath.Join(root, "pc-fixture"), Config: configuration.DefaultConfig()}
+			services := Services{Load: func(string) (*assets.OfficeAssets, error) { return &assets.OfficeAssets{}, nil }}
+			call := func() {
+				t.Helper()
+				var logs bytes.Buffer
+				_, warning, err := EnsureWithOptionalAudio(paths, data, false, &logs, services)
+				if err != nil || warning != "" {
+					t.Fatal(logs.String(), warning, err)
+				}
+			}
+			call()
+			extra := filepath.Join(data, "extras", amigamusic.ExtraName)
+			first, err := os.ReadFile(extra)
+			if err != nil || assets.Hash(first) != "a08054b1346ad1585133f425969d2f8abf250549a7417cf8c9c1245055e24ae7" {
+				t.Fatal("extra missing or different", err)
+			}
+			for name := range files {
+				if err = os.Remove(filepath.Join(dir, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err = os.Remove(filepath.Join(data, amigaaudio.PackName)); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Remove(extra); err != nil {
+				t.Fatal(err)
+			}
+			services.Progress = func(assets.PreparationProgress) { t.Fatal("rendering on reuse") }
+			call()
+			second, err := os.ReadFile(extra)
+			if err != nil || !bytes.Equal(first, second) {
+				t.Fatal("music-only reuse", err)
+			}
+		})
+	}
+}

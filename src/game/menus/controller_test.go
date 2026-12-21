@@ -61,7 +61,8 @@ func TestEveryEditableCommandHasExplicitOwner(t *testing.T) {
 	// This asserts the current catalogue, not a historical film's input schema.
 	// R4 adds three source-documented MFD/editor consumers, Last Message and
 	// source-dispatched jettison to Q3's154 editable rows/143 discrete owners.
-	if count+len(controllers.AxisDirections) != 159 || len(controllerCommands) != 148 {
+	// W6.3c.1 exposes the two existing native window shortcuts.
+	if count+len(controllers.AxisDirections) != 162 || len(controllerCommands) != 151 {
 		t.Fatal(count, len(controllerCommands))
 	}
 }
@@ -637,6 +638,8 @@ func TestRealisticControllerContinuationAfterMissionPoint(t *testing.T) {
 	c.simulationProfile = ""
 	c.Mission.Settings.FlightModel = 1
 	startRendering(t, c)
+	// This flight-only fixture omits the debrief owner that initializes saves.
+	c.Mission.remainingSaves = 1
 	jFinishFade(t, c)
 	if c.Rendering.Initialized.Switches&4 == 0 {
 		t.Fatal("fixture requires realistic flight")
@@ -688,6 +691,8 @@ func TestHoverCollectiveContinuationThroughMissionPoint(t *testing.T) {
 				c.Mission.Settings.FlightModel = 0
 			}
 			startRendering(t, c)
+			// This flight-only fixture omits the debrief owner that initializes saves.
+			c.Mission.remainingSaves = 1
 			jFinishFade(t, c)
 			f := c.Rendering.Flight.State
 			initial := FilmApproach{H0: f.Pose.H0, H1: f.Pose.H1, AboveSupport: 800, Rotor: 1, Stage: 128, Hover: 1, HeightControl: 1}
@@ -731,6 +736,347 @@ func TestHoverCollectiveContinuationThroughMissionPoint(t *testing.T) {
 			}
 			endFilm(t, c)
 			verifyFilm(t, c)
+		})
+	}
+}
+
+func TestPointerSpeedKeepsMouseAndFlightIndependent(t *testing.T) {
+	for _, q := range [][2]int{{-100, 30}, {-50, 60}, {0, 120}, {50, 240}, {100, 480}} {
+		for _, fps := range []int{20, 60} {
+			c := &FrontEnd{Screen: ScreenOffice, Office: &Office{PointerX: 10, PointerY: 90}}
+			g, b := controllerDevice(c)
+			g.pointerSpeed = q[0]
+			g.Merge(c, Buttons{}, 0, 0, 0, false, nil)
+			raw := b.s.States[9].Axes
+			raw[0] = 1
+			for range fps / 2 {
+				out := g.Merge(c, Buttons{}, 1/float64(fps), 0, 0, false, nil)
+				c.Office.PointerX = out.X
+			}
+			if math.Abs(float64(c.Office.PointerX-10)+g.xFraction-float64(q[1])/2) > 1e-8 {
+				t.Fatal(q, fps, c.Office.PointerX, g.xFraction)
+			}
+			raw[0] = 0
+			if out := g.Merge(c, Buttons{}, .1, 3, 0, false, nil); out.X != c.Office.PointerX+3 {
+				t.Fatal("mouse scaled", q, out.X)
+			}
+			c.Screen = ScreenScene
+			g.Merge(c, Buttons{}, 0, 0, 0, false, nil)
+			raw[0] = .5
+			if out := g.Merge(c, Buttons{}, 0, 0, 0, false, nil); out.Live.Axes[1] != 64 {
+				t.Fatal("flight scaled", q, out.Live)
+			}
+		}
+	}
+}
+
+func TestOrderedButtonsThroughCommandDispatcher(t *testing.T) {
+	c := &FrontEnd{Screen: ScreenScene, Office: &Office{}}
+	g, b := controllerDevice(c)
+	bind := func(mod int) *controllers.Control {
+		return &controllers.Control{Kind: "button", Index: 0, Modifier: &controllers.Control{Kind: "button", Index: mod}}
+	}
+	p := g.live.Config.Profiles["p"]
+	p.Bindings["nav.open"] = controllers.Binding{Kind: "control", Control: bind(4)}
+	p.Bindings["weapon.weapon"] = controllers.Binding{Kind: "control", Control: bind(5)}
+	raw := b.s.States[9]
+	poll := func(lb, rb, a bool, fire, gps, weapon, press bool) {
+		raw.Buttons[4], raw.Buttons[5], raw.Buttons[0] = lb, rb, a
+		got := g.Merge(c, Buttons{}, .016, 0, 0, false, nil)
+		if got.WeaponTrigger != fire || got.GPSOpen != gps || got.OrdnanceNext != weapon || got.AnyKeyPressed != press {
+			t.Fatalf("LB=%v RB=%v A=%v -> fire=%v GPS=%v switch=%v press=%v", lb, rb, a, got.WeaponTrigger, got.GPSOpen, got.OrdnanceNext, got.AnyKeyPressed)
+		}
+	}
+	poll(false, false, false, false, false, false, false)
+	poll(false, false, true, true, false, false, true)
+	poll(true, false, true, true, false, false, false)
+	poll(true, false, false, false, false, false, false)
+	poll(true, false, true, false, true, false, true)
+	poll(true, false, true, false, true, false, false)
+	poll(false, false, true, false, false, false, false)
+	poll(true, false, true, false, false, false, false)
+	poll(true, false, false, false, false, false, false)
+	poll(true, true, false, false, false, false, false)
+	poll(true, true, true, false, true, false, true)
+	poll(false, true, true, false, false, false, false)
+	poll(false, true, false, false, false, false, false)
+	poll(false, true, true, false, false, true, true)
+	poll(false, false, false, false, false, false, false)
+	poll(true, false, true, true, false, false, true) // simultaneous snapshot has no observed modifier lead
+	c.Screen = ScreenOffice
+	got := g.Merge(c, Buttons{}, .016, 0, 0, false, nil)
+	if got.LeftMouse {
+		t.Fatal("held through handoff")
+	}
+	raw.Buttons[0], raw.Buttons[4] = false, false
+	g.Merge(c, Buttons{}, .016, 0, 0, false, nil)
+	raw.Buttons[4] = true
+	g.Merge(c, Buttons{}, .016, 0, 0, false, nil)
+	raw.Buttons[0] = true
+	if !g.Merge(c, Buttons{}, .016, 0, 0, false, nil).LeftMouse {
+		t.Fatal("flight-only combination claimed an Office click")
+	}
+}
+
+func TestWindowCommandsWithOpposingAxisOrKeyboardModifiers(t *testing.T) {
+	for _, keyboard := range []bool{false, true} {
+		c := &FrontEnd{Screen: ScreenScene, Office: &Office{}}
+		g, backend := controllerDevice(c)
+		p := g.live.Config.Profiles["p"]
+		for i, id := range []string{"window.session_point", "window.graphics"} {
+			mod := controllers.Control{Kind: "axis_travel", Index: 3, Sign: int8(i*2 - 1)}
+			if keyboard {
+				mod = controllers.Control{Kind: "key_modifier", Index: i}
+			}
+			p.Bindings[id] = controllers.Binding{Kind: "control", Control: &controllers.Control{Kind: "button", Index: 0, Modifier: &mod}}
+		}
+		raw := backend.s.States[9]
+		poll := func(x float64, a, point, graphics, fire bool) {
+			t.Helper()
+			if keyboard {
+				g.live.KeyboardModifiers = 0
+				if x < -.45 {
+					g.live.KeyboardModifiers = 1
+				} else if x > .45 {
+					g.live.KeyboardModifiers = 2
+				}
+			} else {
+				raw.Axes[3] = x
+			}
+			raw.Buttons[0] = a
+			got := g.Merge(c, Buttons{}, .016, 0, 0, false, nil)
+			if got.LoadMission != point || got.GraphicsOptions != graphics || got.WeaponTrigger != fire {
+				t.Fatalf("keyboard=%v x=%v A=%v => point=%v graphics=%v fire=%v", keyboard, x, a, got.LoadMission, got.GraphicsOptions, got.WeaponTrigger)
+			}
+		}
+		poll(0, false, false, false, false)
+		poll(.01, true, false, false, true)
+		poll(-1, true, false, false, true)
+		poll(-.50, false, false, false, false)
+		poll(-.49, true, true, false, false)
+		poll(-.48, true, false, false, false)
+		poll(0, true, false, false, false)
+		poll(1, true, false, false, false)
+		poll(-1, true, false, false, false)
+		poll(1, false, false, false, false)
+		poll(.7, true, false, true, false)
+		poll(-1, true, false, false, false)
+		poll(-1, false, false, false, false)
+		poll(-1, true, true, false, false)
+	}
+}
+
+func TestMissionSaveControllerLastChanceAndModalRelease(t *testing.T) {
+	c := &FrontEnd{Screen: ScreenScene, Office: &Office{}, Mission: &MissionSession{}, Rendering: &RenderingPreview{}}
+	g, backend := controllerDevice(c)
+	p := g.live.Config.Profiles["p"]
+	button := func(i int) *controllers.Control {
+		return &controllers.Control{Kind: "button", Index: i}
+	}
+	delete(p.Bindings, "nav.open")
+	p.Bindings["window.save_mission"] = controllers.Binding{Kind: "control", Control: button(2)}
+	load := button(0)
+	load.Modifier = button(4)
+	// The legacy combined action ID is the load action, including its modifier.
+	p.Bindings["window.session_point"] = controllers.Binding{Kind: "control", Control: load}
+	buttons := backend.s.States[9].Buttons
+	poll := func() Buttons { return g.Merge(c, Buttons{}, .016, 0, 0, false, nil) }
+	poll()
+	buttons[2] = true
+	if got := poll(); !got.SaveMission || got.LoadMission {
+		t.Fatal("configured save routed incorrectly")
+	}
+	buttons[2] = false
+	poll()
+	c.Screen, c.crash = ScreenCrash, &crashPresentation{kind: "rough-contact"}
+	poll()
+	buttons[2], buttons[4] = true, true
+	if got := poll(); got.SaveMission || got.WeaponTrigger {
+		t.Fatal("save or flight command escaped crash guard")
+	}
+	buttons[0] = true
+	if got := poll(); !got.LoadMission || got.SaveMission || got.WeaponTrigger {
+		t.Fatal("combined legacy binding did not request last-chance Load")
+	}
+	if confirm, cancel := g.pointMenuResponse(true); confirm || cancel {
+		t.Fatal("opening control carried into the dialog")
+	}
+	buttons[0], buttons[2], buttons[4] = false, false, false
+	g.pointMenuResponse(true)
+	buttons[0] = true // Existing Selector 1 binding in controllerDevice.
+	if confirm, cancel := g.pointMenuResponse(true); !confirm || cancel {
+		t.Fatal("fresh confirmation was not accepted")
+	}
+	if got := poll(); got.LoadMission || got.SaveMission {
+		t.Fatal("held confirmation reopened dialog")
+	}
+}
+
+func reopenFlightProfile(t *testing.T, g *gameController, p controllers.Profile) {
+	t.Helper()
+	g.live.Config.Profiles["p"] = p
+	g.live.Config.Version = controllers.RequiresVersion(g.live.Config)
+	path := filepath.Join(t.TempDir(), controllers.Filename)
+	doc, err := controllers.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Config = g.live.Config
+	if err := doc.Save(); err != nil {
+		t.Fatal(err)
+	}
+	doc, err = controllers.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.live.Config = doc.Config
+}
+
+func TestDirectionProfileDispatch(t *testing.T) {
+	for _, d := range controllers.AxisDirections {
+		for _, kind := range []string{"plain", "button", "F13", "F14", "inverted", "native-inverted"} {
+			t.Run(d.ID+"/"+kind, func(t *testing.T) {
+				c := &FrontEnd{Screen: ScreenScene, Office: &Office{}}
+				g, b := controllerDevice(c)
+				p := g.live.Config.Profiles["p"]
+				var mod *controllers.Control
+				switch kind {
+				case "button", "inverted", "native-inverted":
+					mod = &controllers.Control{Kind: "button", Index: 4}
+				case "F13", "F14":
+					mod = &controllers.Control{Kind: "key_modifier", Index: map[string]int{"F13": 0, "F14": 1}[kind]}
+				}
+				if kind == "native-inverted" {
+					p.AxisConvention = "native-v1"
+				}
+				if kind == "inverted" || kind == "native-inverted" {
+					p.Bindings[d.Axis] = controllers.Binding{Kind: "pair", Invert: true}
+				}
+				for _, other := range controllers.AxisDirections {
+					if other.Axis == d.Axis {
+						button := 3
+						if other.ID != d.ID {
+							button = 5
+						}
+						controllers.SetBinding(&p, other.ID, controllers.Binding{Kind: "control", Control: &controllers.Control{Kind: "button", Index: button, Modifier: mod}})
+					}
+				}
+				reopenFlightProfile(t, g, p)
+				buttons := b.s.States[9].Buttons
+				axis := map[string]int{"flight.pitch": 0, "flight.roll": 1, "flight.collective": 2, "flight.yaw": 3}[d.Axis]
+				poll := func(want bool) {
+					t.Helper()
+					raw := g.Merge(c, Buttons{}, .016, 0, 0, false, nil)
+					pair := [2]bool{want && !d.Positive, want && d.Positive}
+					if raw.Live == nil || raw.Live.Digital[axis] != pair {
+						t.Fatalf("want %v, live %+v", pair, raw.Live)
+					}
+					if axis == 2 && (raw.FlightKeys[0] != pair[1] || raw.FlightKeys[1] != pair[0]) {
+						t.Fatal("wrong collective command")
+					}
+				}
+				setMod := func(on bool) {
+					if mod == nil {
+						return
+					}
+					if mod.Kind == "button" {
+						buttons[4] = on
+					} else if on {
+						g.live.KeyboardModifiers = 1 << mod.Index
+					} else {
+						g.live.KeyboardModifiers = 0
+					}
+				}
+				poll(false)
+				for _, modifierFirst := range []bool{true, false} {
+					setMod(true)
+					poll(false)
+					buttons[3] = true
+					poll(true)
+					if modifierFirst && mod != nil {
+						setMod(false)
+						poll(false)
+						setMod(true)
+						poll(false)
+					}
+					buttons[3] = false
+					poll(false)
+					setMod(false)
+					poll(false)
+				}
+			})
+		}
+	}
+}
+
+func TestGPSProfileDispatch(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		t.Run(map[bool]string{false: "distinct", true: "shared"}[shared], func(t *testing.T) {
+			c := renderingController(t)
+			startRendering(t, c)
+			jFinishFade(t, c)
+			act(t, c, Actions{GPSOpen: true})
+			m := c.Rendering.GPS
+			m.Active = [5]bool{true, true}
+			g, b := controllerDevice(c)
+			p := g.live.Config.Profiles["p"]
+			member, appendPoint, cancel := 3, 5, 6
+			if shared {
+				appendPoint, cancel = member, member
+			}
+			for id, index := range map[string]int{"gps.member": member, "gps.append": appendPoint, "gps.support_cancel": cancel} {
+				controllers.SetBinding(&p, id, controllers.Binding{Kind: "control", Control: &controllers.Control{Kind: "button", Index: index, Modifier: &controllers.Control{Kind: "button", Index: 4}}})
+			}
+			reopenFlightProfile(t, g, p)
+			latch := inputLatch{}
+			edge := func(index int, down bool) {
+				t.Helper()
+				b.s.States[9].Buttons[index] = down
+				raw := g.Merge(c, Buttons{}, .016, 0, 0, false, nil)
+				if err := c.Handle(normalizeSceneSelectors(latch.Read(raw), false, false, true)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			edge(4, false)
+			edge(4, true)
+			edge(member, true)
+			if m.Selected != 1 {
+				t.Fatalf("overview selected %d", m.Selected)
+			}
+			edge(member, false)
+			edge(member, true)
+			if m.Selected != 0 {
+				t.Fatal("member did not cycle")
+			}
+			if err := m.StartEdit(); err != nil {
+				t.Fatal(err)
+			}
+			edge(member, true)
+			edge(4, false)
+			edge(4, true)
+			edge(member, false)
+			if !m.Editing || m.Routes[0].Index() != 0 {
+				t.Fatal("held chord crossed into route")
+			}
+			for i := range 3 {
+				edge(appendPoint, true)
+				if m.Editing != (i < 2) {
+					t.Fatalf("unexpected route state after %d presses", i+1)
+				}
+				edge(appendPoint, false)
+			}
+			edge(4, false)
+			edge(4, true)
+			m.EnableSupport(0x31, 0, 0)
+			act(t, c, Actions{GPSKey: "m"})
+			if !m.Support.Editing {
+				t.Fatal("support not open")
+			}
+			edge(cancel, true)
+			edge(cancel, false)
+			if m.Support.Editing {
+				t.Fatal("support did not cancel")
+			}
 		})
 	}
 }

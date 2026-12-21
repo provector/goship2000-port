@@ -67,3 +67,42 @@ func TestOutfitObjectiveSourceShorteningAndImportedRecord(t *testing.T) {
 		t.Fatalf("source headers/prefix: %q", lines)
 	}
 }
+
+func TestOutfitGeneratedMovingIntercepts(t *testing.T) {
+	for _, tc := range []struct {
+		seed              int64
+		role, description string
+	}{
+		{0, "secondary", "Destroy BMP-2 Mech Group moving"},
+		{18, "primary", "Destroy BMP-1 Mech Group moving"},
+		{16, "primary", "S&D Mobile Scud Site"},
+	} {
+		c := missionController(t)
+		c.MissionSeed = &tc.seed
+		state := c.Store.State()
+		pilot := state.SelectedPilot()
+		pilot.Rank, pilot.MissionType = gamestate.RankCaptain, gamestate.MissionFlight
+		if err := c.Store.Commit(state); err != nil {
+			t.Fatal(err)
+		}
+		readyMission(t, c)
+		if err := c.openOutfit(); err != nil {
+			t.Fatal(err)
+		}
+		if c.Screen != ScreenOutfit {
+			t.Fatal(c.Screen)
+		}
+		o := c.Mission.Data.Objectives[tc.role]
+		if o.RawKind != 1 || (o.Endpoint != nil) != strings.HasSuffix(tc.description, " moving") {
+			t.Fatalf("seed %d: unexpected objective %+v", tc.seed, o)
+		}
+		text := strings.Join(c.Mission.Outfit.objectiveLines(), " ")
+		text = strings.NewReplacer("\x8a", "", "\x8f", "").Replace(text)
+		if !strings.Contains(text, strings.ToUpper(tc.role)+": "+tc.description) {
+			t.Errorf("seed %d: %s", tc.seed, text)
+		}
+		if len(c.Frame(false)) != 64000 {
+			t.Fatal("outfit did not produce its full logical frame")
+		}
+	}
+}

@@ -24,6 +24,7 @@ func controllerUIForController(t *testing.T) *UI {
 	// Retained Q2 fixture: explicit legacy polarity; Q31 tests cover new defaults.
 	p := u.controllers.session.Profiles[u.controllers.session.Selected]
 	p.CollectiveMode = "absolute" // retained Q2 explicit mode, not the new unconfigured default
+	p.Deadzones = nil             // Q2 profiles have no per-axis transfer settings.
 	p.AxisConvention = ""
 	p.CollectiveSource = ""
 	u.controllers.session.Profiles[p.ID] = p
@@ -33,12 +34,12 @@ func controllerUIForController(t *testing.T) *UI {
 func TestBasicDraftWizardSkipClearCancelAndRearm(t *testing.T) {
 	u := controllerUIForController(t)
 	c := u.controllers
-	u.openControllerEditor(false)
+	u.openControllerEditor("basic")
 	old := controllers.Binding{Kind: "axis", Axis: 3}
 	c.draft.Bindings["flight.pitch"] = old
 	c.session.Profiles[c.session.Selected] = *c.draft
 	u.finishControllerEditor(true)
-	u.openControllerEditor(false)
+	u.openControllerEditor("basic")
 	c.wizard = true
 	c.step = 0
 	u.beginCapture("flight.pitch")
@@ -63,10 +64,15 @@ func TestBasicDraftWizardSkipClearCancelAndRearm(t *testing.T) {
 	}
 	c.draft.Bindings["flight.pitch"] = controllers.Binding{Kind: "axis", Axis: 1}
 	u.App.GetInputCapture()(esc)
+	if !u.popup || c.draft == nil {
+		t.Fatal("Basic Esc failed to protect changed draft")
+	}
+	u.widgetKey(tcell.KeyLeft)
+	u.widgetKey(tcell.KeyEnter)
 	if c.draft != nil || c.session.Profiles[c.session.Selected].Bindings["flight.pitch"].Axis != 3 {
 		t.Fatal("Basic Esc committed draft")
 	}
-	u.openControllerEditor(false)
+	u.openControllerEditor("basic")
 	c.wizard = true
 	c.step = 0
 	u.beginCapture("flight.pitch")
@@ -93,7 +99,7 @@ func TestBasicDraftWizardSkipClearCancelAndRearm(t *testing.T) {
 func TestWholePairAndExplicitCollisionDoNotReplaceEarly(t *testing.T) {
 	u := controllerUIForController(t)
 	c := u.controllers
-	u.openControllerEditor(false)
+	u.openControllerEditor("basic")
 	id := "flight.roll"
 	c.draft.Bindings[id] = controllers.Binding{Kind: "axis", Axis: 2}
 	u.beginCapture(id)
@@ -112,6 +118,8 @@ func TestWholePairAndExplicitCollisionDoNotReplaceEarly(t *testing.T) {
 	s.States[0].Buttons[0] = false
 	s.States[0].Buttons[1] = true
 	u.applyControllerSnapshot(s)
+	s.States[0].Buttons[1] = false
+	u.applyControllerSnapshot(s)
 	if c.pending != nil {
 		t.Fatal("different contexts erroneously collided")
 	}
@@ -119,6 +127,8 @@ func TestWholePairAndExplicitCollisionDoNotReplaceEarly(t *testing.T) {
 	s.States[0].Buttons[1] = false
 	u.applyControllerSnapshot(s)
 	s.States[0].Buttons[1] = true
+	u.applyControllerSnapshot(s)
+	s.States[0].Buttons[1] = false
 	u.applyControllerSnapshot(s)
 	if c.pending == nil || c.draft.Bindings["weapon.chaff"].Kind != "" {
 		t.Fatal("collision silently committed")
@@ -132,7 +142,7 @@ func TestPreviewCompactFramesButtonsAndInvert(t *testing.T) {
 	u := controllerUIForController(t)
 	u.Doc.Config.Runtime.SwapYawRollAxis = false // Retained unswapped Q2 preview; default On is covered by Q3.
 	c := u.controllers
-	u.openControllerEditor(false)
+	u.openControllerEditor("basic")
 	c.draft.Bindings["flight.roll"] = controllers.Binding{Kind: "axis", Axis: 0}
 	c.draft.Bindings["flight.yaw"] = controllers.Binding{Kind: "axis", Axis: 1, Invert: true}
 	s := c.snapshot
@@ -181,7 +191,7 @@ func TestMainSaveReopenNoneDiscardAndCompanionFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.openControllerEditor(false)
+	u.openControllerEditor("basic")
 	c.draft.Bindings["flight.yaw"] = controllers.Binding{Kind: "axis", Axis: 1, Invert: true}
 	u.finishControllerEditor(true)
 	if disk, e := os.ReadFile(c.doc.Path); e != nil || string(disk) != string(initial) {
@@ -220,7 +230,7 @@ func TestIdenticalDeviceLossRequiresChoiceAndShortProfileID(t *testing.T) {
 	s.States[9] = s.States[0]
 	u.applyControllerSnapshot(s)
 	u.selectDevice(d, c.session.Selected)
-	u.openControllerEditor(false)
+	u.openControllerEditor("basic")
 	u.beginCapture("flight.pitch")
 	s.Devices = []controllers.Device{other}
 	delete(s.States, 0)
@@ -239,19 +249,19 @@ func TestIdenticalDeviceLossRequiresChoiceAndShortProfileID(t *testing.T) {
 func TestAdvancedAcceptAndDiscardShareBasicSelector(t *testing.T) {
 	u := controllerUIForController(t)
 	c := u.controllers
-	u.openControllerEditor(true)
+	u.openControllerEditor("advanced")
 	c.draft.Bindings["menu.selector2"] = controllers.Binding{Kind: "control", Control: &controllers.Control{Kind: "button", Index: 15}}
 	u.finishControllerEditor(true)
 	row, _ := u.Table.GetSelection()
 	if row != 3 {
 		t.Fatal("Advanced parent focus", row)
 	}
-	u.openControllerEditor(false)
+	u.openControllerEditor("basic")
 	if c.draft.Bindings["menu.selector2"].Control.Index != 15 {
 		t.Fatal("Advanced/Basic disagree")
 	}
 	u.finishControllerEditor(false)
-	u.openControllerEditor(true)
+	u.openControllerEditor("advanced")
 	delete(c.draft.Bindings, "menu.selector2")
 	u.finishControllerEditor(false)
 	if c.session.Profiles[c.session.Selected].Bindings["menu.selector2"].Control.Index != 15 {

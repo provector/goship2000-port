@@ -123,13 +123,17 @@ func TestCompactHelpAndMenuWalk(t *testing.T) {
 				u.closePopup()
 			}
 		}
-		if menu == "graphics" && !slices.Equal(ids, []string{"back", "render_scale", "presentation", "floating", "game_window", "draw_fps_cpu", "legacy_defaults", "modern_defaults"}) {
+		if menu == "graphics" && !slices.Equal(ids, []string{"back", "render_scale", "renderer", "adapter", "pattern_motion", "presentation", "game_window", "draw_fps_cpu", "terrain_distance", "object_distance", "legacy_defaults", "modern_defaults"}) {
 			t.Fatal(ids)
 		}
 		t.Log(menu, ids)
 	}
 	for _, adv := range []bool{false, true} {
-		u.openControllerEditor(adv)
+		screen := "basic"
+		if adv {
+			screen = "advanced"
+		}
+		u.openControllerEditor(screen)
 		for r := 2; r < u.controllers.table.GetRowCount(); r++ {
 			if !u.controllers.table.GetCell(r, 0).NotSelectable {
 				u.controllers.table.Select(r, 0)
@@ -142,7 +146,7 @@ func TestCompactHelpAndMenuWalk(t *testing.T) {
 
 func TestBindingConflictBackReturnsToEditor(t *testing.T) {
 	u := controllerUIForController(t)
-	u.openControllerEditor(true)
+	u.openControllerEditor("advanced")
 	c := u.controllers
 	for r, a := range c.actionRows {
 		if a.ID == "flight.rotor" {

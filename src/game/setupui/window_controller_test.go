@@ -144,7 +144,7 @@ func TestWindowRawCaptureFocusAndReconnect(t *testing.T) {
 			u.open("controls")
 			u.selectDevice(device, "")
 			profile = u.controllers.session.Selected
-			u.openControllerEditor(false)
+			u.openControllerEditor("basic")
 			u.beginCapture("flight.pitch")
 		})
 		commands <- func() { axis(ptr, 2, -26000) }
@@ -155,6 +155,7 @@ func TestWindowRawCaptureFocusAndReconnect(t *testing.T) {
 		}
 		u.App.QueueUpdate(func() { u.beginCapture("menu.selector1") })
 		commands <- func() { button(ptr, 5, 1) }
+		commands <- func() { button(ptr, 5, 0) }
 		if !wait("button", func() bool {
 			b := u.controllers.draft.Bindings["menu.selector1"]
 			return b.Control != nil && b.Control.Kind == "button" && b.Control.Index == 5
@@ -171,6 +172,7 @@ func TestWindowRawCaptureFocusAndReconnect(t *testing.T) {
 		focus(true)
 		u.App.QueueUpdate(func() { u.beginCapture("menu.selector2") })
 		commands <- func() { hat(ptr, 0, 2) }
+		commands <- func() { hat(ptr, 0, 0) }
 		if !wait("hat", func() bool {
 			b := u.controllers.draft.Bindings["menu.selector2"]
 			return b.Control != nil && b.Control.Kind == "hat" && b.Control.Direction == 2
@@ -220,7 +222,7 @@ func TestWindowRawCaptureFocusAndReconnect(t *testing.T) {
 	}
 	axis(ptr, 2, 26000)
 	v := live.Poll("flight", true)
-	if v.Axes[0] != 101 {
+	if v.Axes[0] != 99 {
 		t.Fatal("saved pitch binding ineffective in flight", v)
 	}
 	live.Poll("office", true)

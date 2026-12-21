@@ -79,6 +79,10 @@ func (c *FrontEnd) beginSortieResult(final *FinalPreflightConfiguration) error {
 	// Unknown imported career fields are a result capability boundary, not
 	// a reason to remove the already supported preparation/flight path.
 	pilot := c.Store.State().SelectedPilot()
+	s.remainingSaves = 1 // Keep the existing availability for an eligible pilotless session.
+	if pilot != nil {
+		s.remainingSaves = pilot.SavesPerMission()
+	}
 	if pilot == nil || pilot.Statistics == nil || len(pilot.Statistics.AwardCounts) != 8 || len(pilot.LegacyRaw) != gamestate.LegacyRecordSize {
 		return unsupported("complete retained pilot progression fields are unavailable")
 	}
@@ -409,6 +413,17 @@ func (c *FrontEnd) finishSortieResult() error {
 		}
 		c.rememberResultEvidence()
 		return c.rejectSortieResult(reason, id)
+	}
+	// Keep the recorder and career transaction open while a player can
+	// restore an earlier point during the existing crash presentation.
+	if c.crashLoadWindow() && p.sessionPoint != nil {
+		c.filmFinishStep()
+		if c.canLoadPoint() {
+			c.crash.deferredResult = true
+			c.endingSceneAudio = append(c.endingSceneAudio, p.takeSceneAudio()...)
+			c.Screen = ScreenCrash
+			return nil
+		}
 	}
 	if p.Flight != nil && p.Flight.Combat != nil {
 		p.Flight.Combat.FlushDiagnostics()

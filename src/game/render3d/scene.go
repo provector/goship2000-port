@@ -1,13 +1,17 @@
 package render3d
 
 import (
+	"encoding/binary"
 	"fmt"
 	"gunship2000-assets/game/world"
+	"gunship2000-assets/internal/distance"
 	"gunship2000-assets/internal/rasterlayout"
 	"slices"
 )
 
 type drawItem struct {
+	anchored    bool
+	static      bool
 	carrier     bool
 	deckHeight  int16
 	pose        Pose
@@ -19,7 +23,7 @@ type drawItem struct {
 	localView   world.Vertex
 	matrix      Matrix
 	translation Vector
-	metric      int16
+	metric      int
 	outline     bool
 	callback    uint8
 	id          string
@@ -32,10 +36,14 @@ var outerCells = []cellOffset{{-2, 2}, {2, 2}, {2, -2}, {-2, -2}, {-1, 2}, {1, 2
 var innerCells = []cellOffset{{-1, 1}, {1, 1}, {1, -1}, {-1, -1}, {0, 1}, {0, -1}, {-1, 0}, {1, 0}, {0, 0}}
 
 type frame struct {
-	deck        *carrierDepth
-	fp          *floatWorkspace
-	floatView   floatMatrix
-	floatPoints []floatVertex
+	haze                              *atmosphereBuffer
+	display, objectLOD, vegetationLOD bool
+	terrain, objects                  int
+	improve, drawingGround            bool
+	deck                              *carrierDepth
+	fp                                *floatWorkspace
+	floatView                         floatMatrix
+	floatPoints                       []floatVertex
 	// Serial primitive submission owns these temporary vertices until both indexed and ownership writers finish.
 	verticesScratch, clippedScratch []Vector
 	projectedScratch                []Point
@@ -55,6 +63,7 @@ type frame struct {
 	styleMask                       []byte // Accepted recipe admission only; actual ownership uses canonical spans.
 	material                        materialBinding
 	compactCallback                 int
+	presentationFill                bool   // Excludes reference, callbacks and avionics.
 	geometryID                      string // Current immutable geometry owner; presentation admission only.
 }
 
@@ -92,6 +101,9 @@ func (f *frame) edgeClipper(flags []byte, refs []int) edgeClipper {
 		}
 		x, y, ok, reason, err := clipLineTarget(a, b, bounds, f.scene.Layout().Width != Width)
 		if id != 0 && err == nil {
+			if f.edges == nil {
+				f.edges = make(map[byte]screenEdge)
+			}
 			f.edges[id] = screenEdge{ref, x, y, ok, reason}
 		}
 		return x, y, ok, reason, err
@@ -147,7 +159,30 @@ func (r *Renderer) validateScene(scene Scene) error {
 	return nil
 }
 
+type drawPurpose uint8
+
+const (
+	referenceDraw drawPurpose = iota
+	displayDraw
+	panelDraw
+)
+
 func (r *Renderer) Draw(scene Scene, state *VisualState, dst []byte) (Stats, error) {
+	return r.draw(scene, state, dst, distance.Settings{DisableImproved: true}, referenceDraw, atmosphereRequest{})
+}
+
+// DrawPanel renders a private, full-sized scratch image. Only the inclusive
+// raster view is consumed. Export no mask writes outside that rectangle.
+// Feedback, exact owners and weather require the full destination path.
+func (r *Renderer) DrawPanel(scene Scene, state *VisualState, scratch []byte) (Stats, error) {
+	if scene.SourceFillReference || scene.GroundOwners != nil || scene.Environment != nil {
+		return r.Draw(scene, state, scratch)
+	}
+	return r.draw(scene, state, scratch, distance.Settings{DisableImproved: true}, panelDraw, atmosphereRequest{})
+}
+
+func (r *Renderer) draw(scene Scene, state *VisualState, dst []byte, prefs distance.Settings, purpose drawPurpose, request atmosphereRequest) (Stats, error) {
+	panel := purpose == panelDraw
 	if len(dst) != scene.TargetPixels() {
 		return Stats{}, fmt.Errorf("scene target size does not match selected render scale")
 	}
@@ -159,11 +194,16 @@ func (r *Renderer) Draw(scene Scene, state *VisualState, dst []byte) (Stats, err
 			if len(mask) != len(dst) {
 				return Stats{}, fmt.Errorf("material presentation plane dimensions differ")
 			}
-			clear(mask)
+			if !panel {
+				clear(mask)
+			}
 		}
 	}
-	f := frame{r: r, scene: scene, state: state, dst: dst, view: scene.rasterView(), matrix: Rotation(scene.Camera.Angles, r.Assets.Sine, true), compact: map[int][]Vector{}}
+	f := frame{presentationFill: purpose == displayDraw && !scene.SourceFillReference, terrain: prefs.Terrain, objects: prefs.Objects, improve: !prefs.DisableImproved, r: r, scene: scene, state: state, dst: dst, view: scene.rasterView(), matrix: Rotation(scene.Camera.Angles, r.Assets.Sine, true), compact: map[int][]Vector{}}
 	if scene.FloatingGeometry {
+		f.display = purpose == displayDraw && !scene.SourceFillReference
+		f.objectLOD = !prefs.DisableObjectLOD
+		f.vegetationLOD = !prefs.DisableVegetationLOD
 		f.fp = &r.floatScratch
 		f.fp.placements = f.fp.placements[:0]
 		f.floatView = floatRotation(scene.Camera.Angles, scene.CameraFraction.Angles, true)
@@ -203,6 +243,23 @@ func (r *Renderer) Draw(scene Scene, state *VisualState, dst []byte) (Stats, err
 	if scene.GroundOwners == nil {
 		clear(f.scene.SkyMask)
 	}
+	if purpose == displayDraw && !scene.SourceFillReference && request.profile.Maximum > 0 && request.profile.Full > request.profile.Start {
+		if len(request.palette) != 256 {
+			pal, err := r.Palette(scene, state)
+			if err != nil {
+				return f.stats, err
+			}
+			request.palette = pal
+		}
+		if r.atmosphere == nil {
+			r.atmosphere = &atmosphereBuffer{}
+		}
+		f.haze = r.atmosphere
+		f.haze.begin(&f, 0)
+		f.haze.full = request.profile.Full
+		f.haze.start = request.profile.Start / f.haze.full
+		f.haze.curve = request.profile.Curve
+	}
 	f.walk()
 	if scene.GroundOwners != nil {
 		for i, v := range f.scene.SkyMask {
@@ -210,20 +267,18 @@ func (r *Renderer) Draw(scene Scene, state *VisualState, dst []byte) (Stats, err
 		}
 	}
 	if scene.SkyMask != nil {
-		copy(scene.SkyMask, f.styleMask)
-		for i, v := range f.scene.SkyMask {
-			// New proved recipes use exact canonical coverage. Existing accepted
-			// recipes keep their established display footprint without falsifying the
-			// separate source-owner plane.
-			if v == byte(SurfaceFallback84) || v == 0x5c || v == 0x59 || (v >= byte(brownPadWriteSpan) && v < byte(ochrePadWriteSpan)) {
-				scene.SkyMask[i] = v
+		if panel {
+			b, w := f.view.Bounds, scene.Layout().Width
+			for y := b.Top; y <= b.Bottom; y++ {
+				a, z := y*w+b.Left, y*w+b.Right+1
+				mergeStyle(scene.SkyMask[a:z], f.styleMask[a:z], f.scene.SkyMask[a:z])
 			}
+		} else {
+			mergeStyle(scene.SkyMask, f.styleMask, f.scene.SkyMask)
 		}
 	}
-	for i, v := range scene.SkyMask {
-		if v == 1 {
-			scene.SkyMask[i] = 0
-		}
+	if f.haze != nil {
+		f.haze.resolve(dst, scene.SkyMask, request.palette, request.profile.Maximum)
 	}
 	if err := scene.Environment.applyPixels(dst, r.Assets.WeatherRemap, scene.view().Bounds.Bottom); err != nil {
 		return f.stats, err
@@ -253,6 +308,49 @@ func (r *Renderer) Draw(scene Scene, state *VisualState, dst []byte) (Stats, err
 		f.stats.status(fmt.Sprintf("%d primitives exceed the bounded source projection/clipping arithmetic domain.", f.stats.ArithmeticRejected))
 	}
 	return f.stats, nil
+}
+
+// Retain the historical conservative footprint except for the recipes
+// with exact source coverage. A plain opaque write consumes the style.
+var styleMerge = func() (lut [1 << 16]byte) {
+	for pair := range lut {
+		v, token := byte(pair>>8), byte(pair)
+		if v == byte(SurfaceFallback84) || v == 0x5c || v == 0x59 || (v >= byte(brownPadWriteSpan) && v < byte(ochrePadWriteSpan)) {
+			token = v
+		}
+		if token != 1 {
+			lut[pair] = token
+		}
+	}
+	return
+}()
+
+func mergeStyle(dst, style, exact []byte) {
+	const ones uint64 = 0x0101010101010101
+	i := 0
+	for ; i+8 <= len(exact); i += 8 {
+		writers := binary.LittleEndian.Uint64(exact[i:])
+		if writers == 0 || writers == ones {
+			// A group of ordinary writes takes the style unchanged unless
+			// it contains marker 1. Test for a zero byte after XOR.
+			a := binary.LittleEndian.Uint64(style[i:])
+			v := a ^ ones
+			if (v-ones) & ^v & (ones*128) == 0 {
+				binary.LittleEndian.PutUint64(dst[i:], a)
+				continue
+			}
+			if a == ones {
+				binary.LittleEndian.PutUint64(dst[i:], 0)
+				continue
+			}
+		}
+		for k := i; k < i+8; k++ {
+			dst[k] = styleMerge[int(exact[k])<<8|int(style[k])]
+		}
+	}
+	for ; i < len(exact); i++ {
+		dst[i] = styleMerge[int(exact[i])<<8|int(style[i])]
+	}
 }
 
 func (f *frame) thresholds() (near, outline, limit int16) {
@@ -303,14 +401,27 @@ func (f *frame) walk() {
 	base := CellIndex(f.scene.Camera.H0, f.scene.Camera.H1)
 	registered := map[int][]Instance{}
 	for _, in := range f.scene.Instances {
-		cell, _, ok := Register(f.scene.Camera, in.Pose)
+		cell, _, ok := f.register(in.Pose)
 		if ok {
 			registered[cell] = append(registered[cell], in)
 		}
 	}
 	order := innerCells
+	objectRadius := 1
 	if int16(f.scene.Camera.Height) > 512 {
-		order = append(append([]cellOffset(nil), outerCells...), innerCells...)
+		if f.terrain == 0 {
+			order = append(append([]cellOffset(nil), outerCells...), innerCells...)
+		}
+		objectRadius = 2
+	}
+	if f.terrain > 0 {
+		if f.scene.Camera.H0 >= 64*8192 || f.scene.Camera.H1 >= 64*8192 {
+			return
+		}
+		order = displayOrders[f.terrain]
+	}
+	if f.objects > 0 {
+		objectRadius = f.objects + 1
 	}
 	for _, off := range order {
 		index := base + off.x - 64*off.z
@@ -330,71 +441,92 @@ func (f *frame) walk() {
 			f.stats.status("Missing cell geometry " + cell.Geometry)
 			continue
 		}
-		cx := int16(int(f.scene.Camera.H0&8191) - 4096)
-		cz := int16(int(f.scene.Camera.H1&8191) - 4096)
-		rel := world.Vertex{int16(off.x*8192) - cx, -int16(f.scene.Camera.Height), int16(off.z*8192) - cz}
-		trans := Transform(rel, f.matrix)
+		objects := off.x >= -objectRadius && off.x <= objectRadius && off.z >= -objectRadius && off.z <= objectRadius
+		cam := f.scene.Camera
+		origin := floatVertex{float64(off.x*8192 + 4096 - int(cam.H0&8191)), -float64(int16(cam.Height)), float64(off.z*8192 + 4096 - int(cam.H1&8191))}
 		center := off.x == 0 && off.z == 0
-		cellCulled := false
+		var trans Vector
+		var v, eye floatVertex
+		var view world.Vertex
+		var cellCulled bool
 		if f.fp != nil {
-			cellCulled = f.floatCulled(g, f.floatTranslation(rel, ""), true, center)
+			q := f.scene.CameraFraction.Position
+			for i := range eye {
+				eye[i] = q[i] - origin[i]
+			}
+			v = transformFloat(-eye[0], -eye[1], -eye[2], f.floatView)
+			cellCulled = f.floatCulled(g, v, true, center)
+			// A deeper terrain clip must not independently admit an Original
+			// object whose owner failed the historical depth threshold.
+			if objects && f.terrain > 0 && f.objects == 0 && !f.improve {
+				_, _, limit := f.thresholds()
+				objects = v[2]+float64(g.Extent) < float64(limit)
+			}
 		} else {
+			rel := world.Vertex{int16(origin[0]), int16(origin[1]), int16(origin[2])}
+			trans = Transform(rel, f.matrix)
+			view = world.Vertex{-rel[0], -rel[1], -rel[2]}
 			cellCulled = f.culled(g, trans, true, center)
+			v = highFloat(trans)
+		}
+		if cellCulled && f.improve {
+			cellCulled = !(objects && len(registered[index]) > 0) && !f.intersects(v, f.r.cellRadius(&w.Cells[cellID], g))
 		}
 		if cellCulled {
 			f.stats.Rejected++
 			continue
 		}
 		f.stats.Cells++
-		f.edges = map[byte]screenEdge{}
+		f.edges = nil
 		buckets := map[[2]int][]drawItem{}
-		for _, in := range registered[index] {
-			_, pos, _ := Register(f.scene.Camera, in.Pose)
-			key := insertionLeaf(g, pos)
-			var model *world.Geometry
-			if in.Impact {
-				model = &world.Geometry{ID: in.ID, Root: 255}
-			} else if in.GeometryID != "" {
-				model = f.r.Assets.Geometries[in.GeometryID]
-			} else {
-				model = f.r.Assets.Geometries[f.r.Assets.Models[in.ModelID]]
-			}
-			if model == nil {
-				f.stats.status("Missing model geometry")
-				continue
-			}
-			if in.MutableModel != nil {
-				var err error
-				model, err = in.mutableGeometry(model)
-				if err != nil {
-					f.stats.status("Invalid instance model: " + err.Error())
+		if objects {
+			for _, in := range registered[index] {
+				_, pos, _ := f.register(in.Pose)
+				key := insertionLeaf(g, pos)
+				var model *world.Geometry
+				if in.Impact {
+					model = &world.Geometry{ID: in.ID, Root: 255}
+				} else if in.GeometryID != "" {
+					model = f.r.Assets.Geometries[in.GeometryID]
+				} else {
+					model = f.r.Assets.Geometries[f.r.Assets.Models[in.ModelID]]
+				}
+				if model == nil {
+					f.stats.status("Missing model geometry")
 					continue
 				}
-			}
-			if c := f.r.Assets.Combat; c != nil && (in.GeometryID == c.Templates[0] || in.Explosion) {
-				copyModel := *model
-				copyModel.Vertices = append([]world.Vertex(nil), model.Vertices...)
-				if in.GeometryID == c.Templates[0] && len(copyModel.Vertices) > 5 {
-					copyModel.Vertices[5][2] = c.PhaseLengths[f.scene.CombatPhase&3]
+				if in.MutableModel != nil {
+					var err error
+					model, err = in.mutableGeometry(model)
+					if err != nil {
+						f.stats.status("Invalid instance model: " + err.Error())
+						continue
+					}
 				}
-				if in.Explosion {
-					copy(copyModel.Vertices, f.scene.ExplosionVertices)
+				if c := f.r.Assets.Combat; c != nil && (in.GeometryID == c.Templates[0] || in.Explosion) {
+					copyModel := *model
+					copyModel.Vertices = append([]world.Vertex(nil), model.Vertices...)
+					if in.GeometryID == c.Templates[0] && len(copyModel.Vertices) > 5 {
+						copyModel.Vertices[5][2] = c.PhaseLengths[f.scene.CombatPhase&3]
+					}
+					if in.Explosion {
+						copy(copyModel.Vertices, f.scene.ExplosionVertices)
+					}
+					model = &copyModel
 				}
-				model = &copyModel
-			}
-			if item, ok := f.placedItem(model, rel, pos, in.Angles, in.oriented(), in.Callback, in.ID); ok {
-				item.carrier = in.ModelID == 64 && !in.oriented()
-				item.pose = in.Pose
-				item.graphChild = in.GraphChild
-				item.impact = in.Impact
-				buckets[key] = append(buckets[key], item)
-				f.stats.Instances++
+				if item, ok := f.placedItem(model, origin, pos, in.Angles, in.oriented(), in.Callback, in.ID); ok {
+					item.carrier = in.ModelID == 64 && !in.oriented()
+					item.pose = in.Pose
+					item.graphChild = in.GraphChild
+					item.impact = in.Impact
+					buckets[key] = append(buckets[key], item)
+					f.stats.Instances++
+				}
 			}
 		}
-		view := world.Vertex{-rel[0], -rel[1], -rel[2]}
 		var verts []Vector
 		if f.fp != nil {
-			f.fp.cell = f.floatVertices(f.fp.cell, g, "", f.floatView, f.floatTranslation(rel, ""))
+			f.fp.cell = f.floatVertices(f.fp.cell, g, "", f.floatView, v, false)
 			f.floatPoints = f.fp.cell
 		} else {
 			verts = f.vertices(g, f.matrix, trans)
@@ -409,33 +541,40 @@ func (f *frame) walk() {
 				key := [2]int{parent, side}
 				queue := append([]drawItem(nil), buckets[key]...)
 				delete(buckets, key)
-				for _, a := range cell.Attachments {
-					if a.Plane != parent || a.Side != side {
-						continue
-					}
-					for _, p := range a.Placements {
-						geom := f.r.Assets.Geometries[p.Geometry]
-						if geom == nil {
-							f.stats.status("Missing scenery geometry " + p.Geometry)
+				if objects {
+					for _, a := range cell.Attachments {
+						if a.Plane != parent || a.Side != side {
 							continue
 						}
-						relative := world.Vertex{rel[0] + p.Position[0], rel[1] + p.Position[1], rel[2] + p.Position[2]}
-						near, _, _ := f.thresholds()
-						rangeMetric := (absWord(relative[0]) >> 1) + (absWord(relative[2]) >> 1)
-						rangeMetric >>= f.view.DepthScale
-						if rangeMetric >= uint16(near) {
-							if p.DistantGeometry == "" {
-								continue
-							}
-							geom = f.r.Assets.Geometries[p.DistantGeometry]
+						for index := range a.Placements {
+							p := &a.Placements[index]
+							geom := f.r.Assets.Geometries[p.Geometry]
 							if geom == nil {
-								f.stats.status("Unavailable distant scenery reference")
+								f.stats.status("Missing scenery geometry " + p.Geometry)
 								continue
 							}
-						}
-						if item, ok := f.placedItem(geom, rel, p.Position, [3]uint16{}, false, 0, p.ID); ok {
-							queue = append(queue, item)
-							f.stats.Placements++
+							if f.objects == 0 {
+								relative := world.Vertex{int16(origin[0]) + p.Position[0], 0, int16(origin[2]) + p.Position[2]}
+								near, _, _ := f.thresholds()
+								rangeMetric := (absWord(relative[0]) >> 1) + (absWord(relative[2]) >> 1)
+								rangeMetric >>= f.view.DepthScale
+								if rangeMetric >= uint16(near) {
+									if p.DistantGeometry == "" {
+										continue
+									}
+									geom = f.r.Assets.Geometries[p.DistantGeometry]
+									if geom == nil {
+										f.stats.status("Unavailable distant scenery reference")
+										continue
+									}
+								}
+							}
+							if item, ok := f.placedItem(geom, origin, p.Position, [3]uint16{}, false, 0, p.ID); ok {
+								item.static = true
+								item.anchored = f.display && f.terrain > 0 && geom.Generator != nil && f.r.anchored[p]
+								queue = append(queue, item)
+								f.stats.Placements++
+							}
 						}
 					}
 				}
@@ -448,8 +587,7 @@ func (f *frame) walk() {
 			}
 			negative := planeSide(g.Planes[node], view) < 0
 			if f.fp != nil {
-				q := f.scene.CameraFraction.Position
-				negative = floatPlaneNegative(g.Planes[node], floatVertex{float64(view[0]) + q[0], float64(view[1]) + q[1], float64(view[2]) + q[2]})
+				negative = floatPlaneNegative(g.Planes[node], eye)
 			}
 			first, last := 1, 0
 			if negative {
@@ -582,7 +720,7 @@ func (f *frame) item(g *world.Geometry, relative world.Vertex, angles [3]uint16,
 		}
 	}
 	translation := Transform(relative, f.matrix)
-	if f.culled(g, translation, false, false) {
+	if f.culled(g, translation, false, false) && (!f.improve || !f.intersects(highFloat(translation), modelRadius(g, f.vertexStream(g, id)))) {
 		f.stats.Rejected++
 		return drawItem{}, false
 	}
@@ -600,7 +738,7 @@ func (f *frame) item(g *world.Geometry, relative world.Vertex, angles [3]uint16,
 	}
 	metric := int16(absWord(int16(translation[0]>>16))) + g.Extent + int16(translation[2]>>16) - int16(translation[1]>>16)
 	_, outline, _ := f.thresholds()
-	return drawItem{geometry: g, relative: relative, localView: localView, matrix: m, translation: translation, metric: metric, outline: metric >= outline, callback: callback, id: id}, true
+	return drawItem{geometry: g, relative: relative, localView: localView, matrix: m, translation: translation, metric: int(metric), outline: metric >= outline, callback: callback, id: id}, true
 }
 
 func (f *frame) drawItem(item drawItem) {
@@ -632,7 +770,7 @@ func (f *frame) drawItem(item drawItem) {
 	// Source cache identity belongs to one transformed object, never to the
 	// whole scene or to the immutable shared model.
 	cellEdges := f.edges
-	f.edges = map[byte]screenEdge{}
+	f.edges = nil
 	defer func() { f.edges = cellEdges }()
 	g := item.geometry
 	child := func(node, side int) int {
@@ -644,9 +782,15 @@ func (f *frame) drawItem(item drawItem) {
 	var verts []Vector
 	if f.fp != nil {
 		placement := f.fp.placements[item.floatIndex]
-		f.fp.model = f.floatVertices(f.fp.model, g, item.id, placement.matrix, placement.translation)
+		f.fp.model = f.floatVertices(f.fp.model, g, item.id, placement.matrix, placement.translation, item.anchored)
 		f.floatPoints = f.fp.model
 		defer func() { f.floatPoints = f.fp.cell }()
+		if item.static && f.display && f.deck == nil && len(item.occupants) == 0 && item.callback == 0 && item.graphChild == nil &&
+			(f.state == nil || f.state.streams[g.ID] == nil && f.state.instanceVertices[item.id] == nil) {
+			if t, ok := f.r.scenery[g]; ok && f.drawScenery(t, item) {
+				return
+			}
+		}
 	} else {
 		verts = f.verticesForInstance(g, item.matrix, item.translation, item.id)
 	}
@@ -839,6 +983,7 @@ func (f *frame) primitive(p world.Primitive, vertices []Vector, outline, terrain
 			}
 		}
 	}
+	f.drawingGround = terrain
 	if f.fp != nil {
 		f.floatPrimitive(p, outline)
 		return
@@ -890,8 +1035,8 @@ func (f *frame) primitive(p world.Primitive, vertices []Vector, outline, terrain
 			f.stats.status("Projected point radius exceeds diagnostic raster domain")
 			return
 		}
-		if f.deck != nil {
-			f.deck.plane = constantDepth(float64(z))
+		if f.deck != nil || f.haze != nil {
+			f.setDepth(constantDepth(float64(z)))
 		}
 		f.rasterDisc(p, pos, radius, outline)
 		return
@@ -949,13 +1094,14 @@ func (f *frame) primitive(p world.Primitive, vertices []Vector, outline, terrain
 		}
 		projected[i] = q
 	}
-	if f.deck != nil {
-		f.deck.projected = slices.Grow(f.deck.projected[:0], len(points))[:len(points)]
-		depths := f.deck.projected
+	if f.deck != nil || f.haze != nil {
+		scratch := &f.r.deckScratch
+		scratch.projected = slices.Grow(scratch.projected[:0], len(points))[:len(points)]
+		depths := scratch.projected
 		for i, v := range points {
 			depths[i] = floatVertex{float64(projected[i].X), float64(projected[i].Y), float64(v[2]) / 65536}
 		}
-		f.deck.plane = projectedDepth(depths)
+		f.setDepth(projectedDepth(depths))
 	}
 	f.rasterPrimitive(p, projected, outline, depthChanged)
 }
@@ -970,7 +1116,8 @@ func (f *frame) rasterDisc(p world.Primitive, pos Point, radius int, outline boo
 	if byte(p.Colour) == 0 && p.Colour != 0 {
 		styleWord = 0x0100
 	}
-	owner := f.surfaceOwnership(outline)
+	var span spanOwnership
+	owner := f.surfaceOwnership(outline, &span)
 	if fillDiscOwned(f.dst, pos, radius, p.Colour, f.view.Bounds, f.scene.GraphicsOptions, f.scene.MaterialCarrier, owner, f.foliageFeedback(p)) {
 		f.stats.SourceMemoryFallbackPrimitives++
 		f.stats.status("Source-memory material uses " + SourceMemoryFallbackPolicy + "; exact live pattern unavailable.")
@@ -1029,7 +1176,7 @@ func (f *frame) rasterPrimitive(p world.Primitive, projected []Point, outline, d
 				}
 			}
 			if err == nil {
-				err = DrawLine(f.dst, a, b, byte(p.Colour), f.view.Bounds)
+				err = drawLine(f.dst, a, b, byte(p.Colour), f.view.Bounds, f.haze)
 				if f.deck != nil && err == nil {
 					u, v, ok, _, _ := clipLineTarget(a, b, f.view.Bounds, f.deck.width != Width)
 					if ok {
@@ -1053,12 +1200,16 @@ func (f *frame) rasterPrimitive(p world.Primitive, projected []Point, outline, d
 		f.stats.status("Depth-clipped edges recompute intersections; source shared-edge cache identity across generated vertices remains partial.")
 	}
 	feedback := f.foliageFeedback(p)
+	if f.presentationFill && !outline && p.Colour > 0 && p.Colour < 256 && f.scene.MaterialCarrier == nil && f.scene.GraphicsOptions&1 != 0 && f.r.Assets.TerrainFeedback.Ready() && DisplayFeedback(f.r.Assets.Geometries[f.geometryID], p, f.drawingGround) {
+		feedback = f.r.Assets.TerrainFeedback
+	}
 	if f.scene.MaterialCarrier == nil && f.scene.GraphicsOptions&1 != 0 && f.material.role == RaisedPHILGround && f.r.Assets.TerrainFeedback.Ready() {
 		feedback = f.r.Assets.TerrainFeedback
 		f.stats.NativeTerrainFeedbackPrimitives++
 		f.stats.status("Raised PHIL terrain uses " + world.TerrainFeedbackPolicy + "; native approximation, exact live pattern unavailable.")
 	}
-	owner := f.surfaceOwnership(outline)
+	var span spanOwnership
+	owner := f.surfaceOwnership(outline, &span)
 	rotorShade := false
 	if f.ownshipRotorTips > 0 && p.Colour == 0 && owner != nil && f.styleMask != nil {
 		for _, idx := range p.Indices {
@@ -1071,7 +1222,11 @@ func (f *frame) rasterPrimitive(p world.Primitive, projected []Point, outline, d
 	if rotorShade {
 		owner.rotorStyle = f.styleMask
 	}
-	fallback, err := fillPolygonMaterialOwned(f.dst, projected, p.Colour, f.view.Bounds, f.scene.GraphicsOptions, f.scene.MaterialCarrier, clip, feedback, owner)
+	var rows *spans
+	if f.fp != nil && depthChanged {
+		rows = &f.fp.rows
+	}
+	fallback, err := rows.fill(f.dst, projected, p.Colour, f.view.Bounds, f.scene.GraphicsOptions, f.scene.MaterialCarrier, clip, feedback, owner, 0)
 	if !outline && (f.material.role == EUROFieldTop || fallback) {
 		if f.material.owner != 0 {
 			styleWord = uint16(f.material.owner) * 0x101
@@ -1085,9 +1240,9 @@ func (f *frame) rasterPrimitive(p world.Primitive, projected []Point, outline, d
 		if f.material.role == GroundContactPad {
 			_ = composePadStyleFootprint(f.styleMask, projected, f.view.Bounds, sc)
 		} else if token := fieldSpanToken(byte(styleWord)); token != 0 && f.r.Assets.TerrainFeedback.Ready() {
-			_, _ = fillPolygonSpans(f.styleMask, projected, styleWord, f.view.Bounds, f.scene.GraphicsOptions, nil, sc, f.r.Assets.TerrainFeedback, nil, token)
+			_, _ = rows.fill(f.styleMask, projected, styleWord, f.view.Bounds, f.scene.GraphicsOptions, nil, sc, f.r.Assets.TerrainFeedback, nil, token)
 		} else {
-			_, _ = fillPolygonMaterialOwned(f.styleMask, projected, styleWord, f.view.Bounds, f.scene.GraphicsOptions, nil, sc, nil, nil)
+			_, _ = rows.fill(f.styleMask, projected, styleWord, f.view.Bounds, f.scene.GraphicsOptions, nil, sc, nil, nil, 0)
 		}
 	}
 	if err != nil {
@@ -1102,6 +1257,6 @@ func (f *frame) rasterPrimitive(p world.Primitive, projected []Point, outline, d
 // The conservative style footprint starts with an empty shared-edge cache
 // for each primitive. It must never populate canonical edge/preview state.
 func (f *frame) styleClipper(p world.Primitive) edgeClipper {
-	overlay := frame{scene: f.scene, edges: make(map[byte]screenEdge)}
+	overlay := frame{scene: f.scene}
 	return overlay.edgeClipper(p.Flags, p.Indices)
 }

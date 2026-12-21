@@ -191,3 +191,18 @@ func TestNestedPolygonRows(t *testing.T) {
 		t.Fatal("nested draw disturbed outer row endpoints")
 	}
 }
+
+func TestExtendedSpanBottomRow(t *testing.T) {
+	for _, b := range []Rect{{0, 0, 399, 299}, {0, 0, 1599, 1199}} {
+		pts := []Point{{0, 0}, {b.Right, 0}, {b.Right, b.Bottom}, {0, b.Bottom}}
+		rows, err := polygonSpans(pts, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for y := 0; y <= b.Bottom; y++ {
+			if rows.left[y] != 0 || rows.right[y] != b.Right {
+				t.Fatal(b, y, rows.left[y], rows.right[y])
+			}
+		}
+	}
+}

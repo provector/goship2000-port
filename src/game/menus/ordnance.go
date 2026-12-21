@@ -27,20 +27,21 @@ type OrdnanceChoice struct {
 // it back, except aircraft replacement, whose original handler resets the live
 // selected row immediately. No operation here generates or executes a mission.
 type OrdnanceView struct {
-	Assets     *assetdata.MissionAssets
-	Mission    *gamestate.MissionData
-	Flight     []gamestate.FlightPilot
-	Rows       [][36]byte
-	Slot       int
-	Rank       gamestate.Rank
-	Working    [36]byte
-	Choices    []OrdnanceChoice
-	Done       bool
-	Message    string
-	Hover      int
-	audioCues  []uint16 // Per-action source menu dispatch and optional rejection.
-	stack      []ordnanceMenu
-	rowPointer ordnanceRowPointer
+	optionStart int
+	Assets      *assetdata.MissionAssets
+	Mission     *gamestate.MissionData
+	Flight      []gamestate.FlightPilot
+	Rows        [][36]byte
+	Slot        int
+	Rank        gamestate.Rank
+	Working     [36]byte
+	Choices     []OrdnanceChoice
+	Done        bool
+	Message     string
+	Hover       int
+	audioCues   []uint16 // Per-action source menu dispatch and optional rejection.
+	stack       []ordnanceMenu
+	rowPointer  ordnanceRowPointer
 }
 
 func NewOrdnanceView(a *assetdata.MissionAssets, m *gamestate.MissionData, flight []gamestate.FlightPilot, rows [][36]byte, slot int, rank gamestate.Rank) (*OrdnanceView, error) {
@@ -108,7 +109,17 @@ func (v *OrdnanceView) add(text, action string, value, system, station int, enab
 	v.Choices = append(v.Choices, OrdnanceChoice{Text: text, Action: action, Value: value, System: system, Station: station, Enabled: enabled})
 }
 
+// optionLabelOffset adjusts the drawn rows and pointer while leaving the source
+// AREA rectangles in charge of selection.
+func (v *OrdnanceView) optionLabelOffset(index int) int {
+	if v.optionStart > 0 && index >= v.optionStart && index < len(v.Choices)-1 {
+		return 1
+	}
+	return 0
+}
+
 func (v *OrdnanceView) rebuild() {
+	v.optionStart = 0
 	v.Choices = nil
 	menu := v.stack[len(v.stack)-1]
 	r, sh := v.Working[:], v.definition()
@@ -130,6 +141,7 @@ func (v *OrdnanceView) rebuild() {
 		// S0ffd calls A25c32 (requires byte1!=0), then S100d requires
 		// byte1==0. The apparent SHIP STUFF heading has no reachable rows.
 		v.add(v.text(0x4037, "OPTIONS"), "heading", 0, 0, -1, false)
+		v.optionStart = len(v.Choices)
 		for station := 0; station < 3; station++ {
 			if gamestate.RowWord(r, 12+2*station) != 0 {
 				v.add(v.text(0x403f, "REMOVE WEAPONS"), "remove_menu", 0, 0, -1, true)
@@ -484,6 +496,10 @@ func preflightText(a *assetdata.MissionAssets, f []byte, selector int, text stri
 func (v *OrdnanceView) Frame() []byte { return v.FrameForHit(v.Hover) }
 
 func (v *OrdnanceView) FrameForHit(hover int) []byte {
+	return v.frameForHit(hover, 0)
+}
+
+func (v *OrdnanceView) frameForHit(hover, playerPortrait int) []byte {
 	frame := make([]byte, 64000)
 	drawPreflightFrame(v.Assets, frame, [4]int{0, 0, 226, 121}, 0, 0)
 	drawPreflightFrame(v.Assets, frame, [4]int{0, 121, 226, 70}, 0, 0)
@@ -501,6 +517,9 @@ func (v *OrdnanceView) FrameForHit(hover int) []byte {
 	r, sh := v.Working[:], v.definition()
 	flight := v.Flight[v.Slot]
 	portrait := flight.Portrait
+	if flight.SourceIndex == 0 && playerPortrait != 0 {
+		portrait = playerPortrait
+	}
 	if portrait < 0 || portrait >= 36 {
 		portrait = 0
 	}
@@ -549,22 +568,25 @@ func (v *OrdnanceView) FrameForHit(hover int) []byte {
 				colour = 15
 			}
 			if font := v.Assets.Fonts[3]; font != nil {
-				preflightText(v.Assets, frame, 3, c.Text, c.Rectangle[0]+(c.Rectangle[2]-font.Measure([]byte(c.Text)))/2, c.Rectangle[1]+3, colour, c.Rectangle)
+				preflightText(v.Assets, frame, 3, c.Text, c.Rectangle[0]+(c.Rectangle[2]-font.Measure([]byte(c.Text)))/2, c.Rectangle[1]+2, colour, c.Rectangle)
 			}
 			continue
 		}
-		colour := 10
+		x, y, colour := 237, c.Rectangle[1]+3+v.optionLabelOffset(i), 10
 		if c.Action == "heading" {
-			colour = 2
+			x, colour = 236, 2
+			if i != 0 {
+				y++ // Second section has a blank separator above its title.
+			}
 		}
 		if i == hover {
 			colour = 15
 		}
 		for j, line := range ordnanceWrap(v.Assets.Fonts[3], c.Text, 76) {
-			preflightText(v.Assets, frame, 3, line, 237, c.Rectangle[1]+3+j*6, colour, [4]int{229, 67, 91, 110})
+			preflightText(v.Assets, frame, 3, line, x, y+j*6, colour, [4]int{229, 67, 91, 110})
 		}
 		if c.Action == "heading" {
-			assetdata.OfficeFill(frame, 236, c.Rectangle[1]+c.Rectangle[3]-1, 79, 1, 2)
+			assetdata.OfficeFill(frame, 236, y+c.Rectangle[3]-2, 79, 1, 2)
 		}
 	}
 	message := v.Message

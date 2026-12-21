@@ -34,7 +34,7 @@ func run() (code int) {
 	var saves string
 	defer func() {
 		if v := recover(); v != nil {
-			code = setupStartupError(saves, fmt.Errorf("unexpected SETUP failure: %v", v))
+			code = setupStartupError(saves, diagnostics.StartupPanic(v))
 		}
 	}()
 	// Resolve console output before flag parsing (including -help).
@@ -92,7 +92,11 @@ func run() (code int) {
 		defer owner.Close()
 		saves = filepath.Join(owner.Data, "saves")
 		path = filepath.Join(owner.Data, configuration.Filename)
-		d, _, e = configuration.InitializeAt(path, dir)
+		if *initOnly {
+			d, _, e = configuration.InitializeAt(path, dir)
+		} else {
+			d, e = configuration.InitializePlayerAt(path, dir)
+		}
 	}
 	if e != nil {
 		if *check {
@@ -102,6 +106,12 @@ func run() (code int) {
 		return setupStartupError(saves, e)
 	}
 	fmt.Println("Configuration:", path)
+	if os.Getenv("GOSHIP2000_DATA_DIR") != "" && os.Getenv("GOSHIP2000_GL_PROBE") == "1" {
+		fmt.Println(setupui.Title)
+		fmt.Printf("GL5f profiles=%+v\n", d.Config.Atmosphere.Independent())
+		fmt.Printf("GL5f SETUP rendering=%s graphics=%+v resolution=%s fps=%d meter=%t\n", d.Config.GPU.Renderer(d.Config.Runtime), d.Config.GPU, d.Config.Runtime.SimulationResolution, d.Config.Runtime.PresentationFPS, d.Config.DrawFPSCPU)
+		return 0
+	}
 	if !*check {
 		saves = configuration.SavePath(dir, owner.Data, d.Config.Saves)
 		playerdirs.Archive(saves, "reports", false)

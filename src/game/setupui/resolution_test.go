@@ -15,9 +15,12 @@ func TestResolutionPickerSaveReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	names := []string{"320x200 (Legacy)", "640x480 (VGA High)", "800x600 (SVGA)", "1024x768 (Experimental)", "1280x1024 (Experimental)"}
-	modes := []string{"320x200", "640x480", "800x600", "1024x768", "1280x1024"}
-	previous := 1
+	if doc.Config.GPU.Renderer(doc.Config.Runtime) != configuration.OpenGLLegacy {
+		t.Fatal("wrong fresh renderer")
+	}
+	names := []string{"320x200 (Legacy)", "400x300", "640x480 (VGA High)", "800x600 (SVGA)", "1024x768", "1280x1024", "1600x1200", "1920x1440", "2880x2160"}
+	modes := []string{"320x200", "400x300", "640x480", "800x600", "1024x768", "1280x1024", "1600x1200", "1920x1440", "2880x2160"}
+	previous := 2
 	for i, mode := range modes {
 		ui := New(doc)
 		ui.open("graphics")

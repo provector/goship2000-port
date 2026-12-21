@@ -2,10 +2,17 @@ package configuration
 
 // Previously distributed stock wording, used only to recognize unchanged help in saved settings.
 var previousSetupHelp = map[string][]string{
+	"atmospheric_visibility": {"Adjust atmospheric fading for extended terrain. Original terrain stays unfaded.", "Adjust Modern atmospheric fading for visual testing."},
+	"reset_atmosphere":       {"Restore Automatic and the default atmospheric percentages.", "Restore the original D6 atmospheric parameters."},
+	"good_fade_start":        {"Distance where fading begins, as a percentage of the drawing range. 100% disables it."},
+	"limited_fade_start":     {"Distance where fading begins, as a percentage of the drawing range. 100% disables it."},
+	"poor_fade_start":        {"Distance where fading begins, as a percentage of the drawing range. 100% disables it."},
 	"amiga_installation": {
 		"Optional folder containing the Amiga AGA LHA archive. Leave the field empty to follow Original Installation. Relative paths start at the application folder.",
 		"Optional folder containing the Amiga AGA LHA archive or ADF disks. Leave the field empty to follow Original Installation. Relative paths start at the application folder.",
 	},
+	"sound_preset":    {"Choose all four audio editions together. Mixed selections show Custom. Volume and mute are independent."},
+	"music_edition":   {"Use prepared Amiga music where available. Logo and title keep their PC music."},
 	"effects_edition": {"Choose the effects edition. Amiga effects are pending; PC effects play for now."},
 	"rotor_edition":   {"Choose the rotor edition. Amiga rotor playback is pending; the PC rotor plays for now."},
 	"speech_edition":  {"Choose the speech edition. Amiga speech is pending; PC radio calls play for now."},
@@ -86,6 +93,7 @@ var previousSetupHelp = map[string][]string{
 	},
 	"gps_divisor": {
 		"Existing diagnostic keyboard movement divisor, integer 1-16.",
+		"Set keyboard cursor speed on the GPS overview. Choose 1 for the fastest movement or up to 16 for finer control.",
 	},
 	"graphics": {
 		"Display size and presentation do not change simulation timing or film interpretation.",

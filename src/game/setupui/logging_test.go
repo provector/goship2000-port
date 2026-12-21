@@ -9,8 +9,8 @@ import (
 func TestLoggingMenuFocusAndResolvedHelp(t *testing.T) {
 	u := uiUI(t)
 	u.open("debug")
-	u.Table.Select(4, 0)
-	u.activate(4)
+	u.Table.Select(7, 0)
+	u.activate(7)
 	if u.menu != "logging" || len(u.settings) != 7 || u.settings[0].ID != "back" {
 		t.Fatal(u.menu, u.settings)
 	}
@@ -25,7 +25,7 @@ func TestLoggingMenuFocusAndResolvedHelp(t *testing.T) {
 	}
 	u.back()
 	r, _ := u.Table.GetSelection()
-	if u.menu != "debug" || r != 4 {
+	if u.menu != "debug" || r != 7 {
 		t.Fatal(u.menu, r)
 	}
 }

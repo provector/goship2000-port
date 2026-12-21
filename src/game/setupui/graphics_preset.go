@@ -6,24 +6,38 @@ import (
 )
 
 func (u *UI) confirmGraphicsPreset(id string) {
-	target := map[string]string{"render_scale": "1", "presentation": "stepped", "floating": "off"}
+	target := map[string]string{"render_scale": "1", "presentation": "stepped", "renderer": "Integer"}
 	if id == "modern_defaults" {
-		target = map[string]string{"render_scale": "2", "presentation": "smooth", "floating": "on"}
+		target = map[string]string{"render_scale": "2", "presentation": "smooth", "renderer": "Floating"}
 	}
 	u.confirmPreset(id, target, false)
 }
 
 func (u *UI) confirmPreset(id string, target map[string]string, sound bool) {
 	proposed := u.Doc.Config
+	glPreset := !sound && proposed.GPU.OpenGL
+	if glPreset {
+		name := "original"
+		if id == "modern_defaults" {
+			name = "modern"
+		}
+		if err := proposed.ApplyGraphicsPreset(name); err != nil {
+			u.message(err.Error())
+			return
+		}
+		target = map[string]string{"renderer": "", "render_scale": "", "presentation": "", "vsync": "", "pattern_motion": "", "terrain_distance": "", "object_distance": ""}
+	}
 	rows := [][3]string{{"Setting", "Current value", "Proposed value"}}
 	for _, setting := range u.settings {
 		value, selected := target[setting.ID]
 		if !selected {
 			continue
 		}
-		if err := setting.Set(&proposed, value); err != nil {
-			u.message(err.Error())
-			return
+		if !glPreset {
+			if err := setting.Set(&proposed, value); err != nil {
+				u.message(err.Error())
+				return
+			}
 		}
 		rows = append(rows, [3]string{u.text(setting.ID).Label, u.displayValue(setting, &u.Doc.Config), u.displayValue(setting, &proposed)})
 	}
@@ -57,7 +71,12 @@ func (u *UI) confirmPreset(id string, target map[string]string, sound bool) {
 			}
 			u.Doc.Config.Audio.AudioEditions = proposed.Audio.AudioEditions
 		} else {
-			u.Doc.Config.Runtime = proposed.Runtime
+			u.Doc.Config = proposed
+			if glPreset {
+				u.closePopup()
+				u.open("graphics")
+				return
+			}
 		}
 		for i := range u.settings {
 			u.row(i)

@@ -2,6 +2,7 @@ package menus
 
 import (
 	"fmt"
+	"math/rand/v2"
 )
 
 func (c *FrontEnd) openOutfit() error {
@@ -42,6 +43,19 @@ func (c *FrontEnd) openOrdnance(slot int) error {
 
 func (c *FrontEnd) handleLoadout(a Actions) error {
 	s := c.Mission
+	// Armaments use the existing Return edge for Selector #1, like keyboard
+	// hotspots. Preserve a simultaneous mouse or controller Selector #2 edge.
+	if a.Enter {
+		a.Selector1, a.Selector2 = true, a.rightSelectorPressed
+	}
+	a.Selector2 = a.Selector2 || a.Backspace
+	if c.Screen == ScreenOrdnance && a.portraitModifiers && a.Selector2 && !a.Selector1 && !a.Cancel {
+		v := s.Ordnance
+		if !v.Done && len(v.stack) == 1 && v.Flight[v.Slot].SourceIndex == 0 &&
+			c.filmIsolation == nil && s.ResultLaunch == nil {
+			return c.changePilotPortrait()
+		}
+	}
 	s.Final = nil
 	if c.Screen == ScreenOrdnance {
 		done, err := s.Ordnance.Handle(a)
@@ -95,5 +109,24 @@ func (c *FrontEnd) handleLoadout(a Actions) error {
 		s.View.ResumeScene()
 		c.Message = ""
 	}
+	return nil
+}
+
+func (c *FrontEnd) changePilotPortrait() error {
+	s := c.Mission
+	next := c.Store.State()
+	pilot := next.SelectedPilot()
+	if pilot == nil || pilot.ID != s.PilotID || len(s.Ordnance.Assets.Images["PILOT.PIC"]) != 64000 {
+		return nil
+	}
+	choices := pilot.PortraitAlternatives()
+	if len(choices) == 0 {
+		return nil
+	}
+	pilot.CareerPortrait = choices[rand.IntN(len(choices))]
+	if err := c.Store.Commit(next); err != nil {
+		return c.failPreparationSave("career preference", err)
+	}
+	s.playerPortrait = pilot.CareerPortrait
 	return nil
 }

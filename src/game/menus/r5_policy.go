@@ -21,8 +21,12 @@ func (c *FrontEnd) r83Profile() bool {
 	return c.r86Profile() || c.simulationProfile == replay.R83Compatibility || c.simulationProfile == replay.R83AuthoredCompatibility
 }
 
+func (c *FrontEnd) launchClearanceProfile() bool {
+	return (c.simulationProfile == "" && c.filmIsolation == nil) || c.simulationProfile == replay.LaunchClearanceCompatibility
+}
+
 func (c *FrontEnd) carrierArrivalProfile() bool {
-	return (c.simulationProfile == "" && c.filmIsolation == nil) || c.simulationProfile == replay.CarrierArrivalCompatibility || c.simulationProfile == replay.CarrierArrivalAuthoredCompatibility
+	return c.launchClearanceProfile() || c.simulationProfile == replay.CarrierArrivalCompatibility || c.simulationProfile == replay.CarrierArrivalAuthoredCompatibility
 }
 
 func (c *FrontEnd) carrierMastProfile() bool {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"gunship2000-assets/internal/distance"
 	"gunship2000-assets/internal/rasterlayout"
 )
 
@@ -22,28 +23,28 @@ const (
 func (p AvoidancePolicy) Valid() bool { return p == AvoidanceLegacy || p == AvoidanceCorrected }
 
 type RuntimeOptions struct {
-	AvoidancePolicy            AvoidancePolicy `json:"avoidance_policy"`
-	DisableEnemyAI             bool            `json:"disable_enemy_ai"`
-	DisableWingmenAI           bool            `json:"disable_wingmen_ai"`
-	SwapYawRollAxis            bool            `json:"swap_yaw_roll_axis"`
-	FloatingGeometry           bool            `json:"floating_point_rendering,omitempty"`
-	SimulationResolution       string          `json:"simulation_resolution,omitempty"`
-	SimulationRenderScale      int             `json:"simulation_render_scale"`
-	PresentationMode           string          `json:"presentation_mode"`
-	PresentationFPS            int             `json:"presentation_fps"`
-	MouseCapture               string          `json:"mouse_capture"`
-	GPSOverviewKeyboardDivisor int             `json:"gps_overview_keyboard_divisor"`
-	CollectiveRepeatDelayMS    int             `json:"collective_repeat_delay_ms"`
-	CollectiveRepeatIntervalMS int             `json:"collective_repeat_interval_ms"`
-	CommandQueueCapacity       int             `json:"command_queue_capacity"`
+	Distance                   distance.Settings `json:"drawing_distance,omitzero"`
+	AvoidancePolicy            AvoidancePolicy   `json:"avoidance_policy"`
+	DisableEnemyAI             bool              `json:"disable_enemy_ai"`
+	DisableWingmenAI           bool              `json:"disable_wingmen_ai"`
+	SwapYawRollAxis            bool              `json:"swap_yaw_roll_axis"`
+	FloatingGeometry           bool              `json:"floating_point_rendering,omitempty"`
+	SimulationResolution       string            `json:"simulation_resolution,omitempty"`
+	SimulationRenderScale      int               `json:"simulation_render_scale"`
+	PresentationMode           string            `json:"presentation_mode"`
+	PresentationFPS            int               `json:"presentation_fps"`
+	MouseCapture               string            `json:"mouse_capture"`
+	GPSOverviewKeyboardDivisor int               `json:"gps_overview_keyboard_divisor"`
+	CollectiveRepeatDelayMS    int               `json:"collective_repeat_delay_ms"`
+	CollectiveRepeatIntervalMS int               `json:"collective_repeat_interval_ms"`
+	CommandQueueCapacity       int               `json:"command_queue_capacity"`
 }
 
 func Defaults() RuntimeOptions {
 	return RuntimeOptions{AvoidancePolicy: AvoidanceCorrected, SwapYawRollAxis: false, SimulationRenderScale: 1, PresentationMode: "smooth", PresentationFPS: 60, MouseCapture: "click", GPSOverviewKeyboardDivisor: 4, CollectiveRepeatDelayMS: 500, CollectiveRepeatIntervalMS: 100, CommandQueueCapacity: 64}
 }
 
-// Normal presentation is capped at60. Higher diagnostic schedules are exercised
-// by offline tests; they do not change the validated authoritative flight clock.
+// Config validates renderer ownership separately. Presentation never sets the flight clock.
 func (o RuntimeOptions) Validate() error {
 	if !o.AvoidancePolicy.Valid() {
 		return fmt.Errorf("avoidance_policy must be legacy or corrected")
@@ -57,8 +58,8 @@ func (o RuntimeOptions) Validate() error {
 	if o.PresentationMode != "smooth" && o.PresentationMode != "stepped" {
 		return fmt.Errorf("presentation_mode must be smooth or stepped")
 	}
-	if o.PresentationFPS < 10 || o.PresentationFPS > 60 {
-		return fmt.Errorf("presentation_fps must be an integer in 10..60")
+	if o.PresentationFPS < 10 || o.PresentationFPS > 60 && o.PresentationFPS != 120 && o.PresentationFPS != 144 && o.PresentationFPS != 240 {
+		return fmt.Errorf("presentation_fps must be an integer in 10..60 or 120, 144, 240 for OpenGL")
 	}
 	if o.MouseCapture != "click" && o.MouseCapture != "disabled" {
 		return fmt.Errorf("mouse_capture must be click or disabled")
@@ -87,6 +88,7 @@ func (o RuntimeOptions) Effective() RuntimeOptions {
 	if o.AvoidancePolicy == "" {
 		o.AvoidancePolicy = Defaults().AvoidancePolicy
 	}
+	o.Distance = o.Distance.Normalized()
 	return o
 }
 
@@ -100,5 +102,15 @@ func (o *RuntimeOptions) UnmarshalJSON(data []byte) error {
 	}{plain: (*plain)(o)}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	return decoder.Decode(&input)
+	if err := decoder.Decode(&input); err != nil {
+		return err
+	}
+	o.Distance = o.Distance.Normalized()
+	return nil
+}
+
+// Keep the legacy stored divisor so explicit settings and films round-trip.
+func (r RuntimeOptions) GPSSpeed() int { return 17 - max(1, min(16, r.GPSOverviewKeyboardDivisor)) }
+func (r *RuntimeOptions) SetGPSSpeed(speed int) {
+	r.GPSOverviewKeyboardDivisor = 17 - max(1, min(16, speed))
 }

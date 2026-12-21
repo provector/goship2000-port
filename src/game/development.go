@@ -247,6 +247,9 @@ func runDevelopment(args []string) int {
 		}
 		// Diagnostic screen entry may construct a scene before opening the window.
 		// Apply the same runtime configuration before that first construction.
+		controller.ModernLongbow = paths.Config.ModernLongbow
+		controller.ModernVisibility = paths.Config.ModernVisibility
+		controller.Atmosphere = paths.Config.Atmosphere
 		controller.SimplifiedFields = paths.Config.SimplifiedFields
 		controller.ConfigurePreflightGPS(paths.Config.LegacyCopyProtection, paths.Directory)
 		controller.Runtime = paths.Config.Runtime
@@ -308,7 +311,7 @@ func runDevelopment(args []string) int {
 			}
 		}
 		if *scenario != "" {
-			meta, setupErr := controller.ConfigureDevelopmentScenario(*scenario)
+			meta, setupErr := controller.ConfigureTestScenario(*scenario)
 			if setupErr != nil {
 				return startupError(setupErr)
 			}
@@ -381,6 +384,7 @@ func runDevelopment(args []string) int {
 		if *headless {
 			err = menuui.WriteFrontEndFrame(*frame, controller, *pointer)
 		} else {
+			controller.CareerEndPresentation = paths.Config.CareerEndPresentation
 			controller.FadeMilliseconds = menuui.DefaultSceneFadeMilliseconds
 			if controller.Screen == menuui.ScreenOffice {
 				controller.BeginSceneFade(nil)
@@ -388,7 +392,7 @@ func runDevelopment(args []string) int {
 			if (*menuSmoke || *briefingSmoke || *preflightSmoke || *sceneSmoke) && *smoke == 0 {
 				*smoke = 1200
 			}
-			err = menuui.RunOfficeWindow(controller.Office, menuui.WindowOptions{WindowMode: configuration.Config(paths.Config).WindowMode(), SavesDirectory: paths.Saves, InstallDirectory: paths.install(), AppDirectory: paths.Directory, Runtime: paths.Config.Runtime, DrawFPSCPU: paths.Config.DrawFPSCPU, FrontEnd: controller, AudioPreferences: paths.Config.audioPreferences(), SoundEffectsEnabled: &paths.Config.SoundEffectsEnabled, MusicEnabled: &paths.Config.MusicEnabled, Width: *width, Height: *height, SquarePixels: *square, DrawPointer: *pointer, TickRate: *rate, Development: true, MenuSmoke: *menuSmoke, BriefingSmoke: *briefingSmoke, PreflightSmoke: *preflightSmoke, SceneSmoke: *sceneSmoke, StartupSmoke: *startup && *smoke > 0, SmokeFrames: *smoke, CaptureDirectory: *capture})
+			err = menuui.RunOfficeWindow(controller.Office, menuui.WindowOptions{Port: configuration.Config(paths.Config), WindowMode: configuration.Config(paths.Config).WindowMode(), SavesDirectory: paths.Saves, InstallDirectory: paths.install(), AppDirectory: paths.Directory, Runtime: paths.Config.Runtime, ControllerPointerSpeed: paths.Config.ControllerPointerSpeed, GPU: paths.Config.GPU, DrawFPSCPU: paths.Config.DrawFPSCPU, FrontEnd: controller, AudioPreferences: paths.Config.audioPreferences(), SoundEffectsEnabled: &paths.Config.SoundEffectsEnabled, MusicEnabled: &paths.Config.MusicEnabled, Width: *width, Height: *height, SquarePixels: *square, DrawPointer: *pointer, TickRate: *rate, Development: true, MenuSmoke: *menuSmoke, BriefingSmoke: *briefingSmoke, PreflightSmoke: *preflightSmoke, SceneSmoke: *sceneSmoke, StartupSmoke: *startup && *smoke > 0, SmokeFrames: *smoke, CaptureDirectory: *capture})
 		}
 		if err != nil {
 			return startupError(err)
@@ -411,7 +415,7 @@ func runDevelopment(args []string) int {
 		err = menuui.WriteOfficeFrame(*frame, office, *pointer, *seed, *rate)
 	} else {
 		fmt.Println("Office presentation: C computer mode; P/Space pause; N/. single tick while paused; Escape closes. No destination navigation.")
-		err = menuui.RunOfficeWindow(office, menuui.WindowOptions{WindowMode: configuration.Config(paths.Config).WindowMode(), SavesDirectory: paths.Saves, Runtime: paths.Config.Runtime, DrawFPSCPU: paths.Config.DrawFPSCPU, Width: *width, Height: *height, SquarePixels: *square, DrawPointer: *pointer, TickRate: *rate, SmokeFrames: *smoke, CaptureDirectory: *capture, Development: true})
+		err = menuui.RunOfficeWindow(office, menuui.WindowOptions{Port: configuration.Config(paths.Config), WindowMode: configuration.Config(paths.Config).WindowMode(), SavesDirectory: paths.Saves, Runtime: paths.Config.Runtime, ControllerPointerSpeed: paths.Config.ControllerPointerSpeed, GPU: paths.Config.GPU, DrawFPSCPU: paths.Config.DrawFPSCPU, Width: *width, Height: *height, SquarePixels: *square, DrawPointer: *pointer, TickRate: *rate, SmokeFrames: *smoke, CaptureDirectory: *capture, Development: true})
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "office:", err)

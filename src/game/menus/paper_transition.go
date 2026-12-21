@@ -38,6 +38,8 @@ func (t *paperTransition) extent() int {
 func (c *FrontEnd) beginPaperTransition(kind paperMotion) {
 	s := c.Mission
 	v := s.View
+	v.combinedForecast = c.combinedForecast
+	v.forecastClear = s.Settings.Visibility == 0
 	t := &paperTransition{Motion: kind}
 	switch kind {
 	case paperOpening:
@@ -117,7 +119,7 @@ func (t *paperTransition) frame() []byte {
 				if x+p < paperPanelWidth {
 					f[at] = t.From[y*320+x+p]
 				} else {
-					f[at] = t.To[y*320+x+p-paperPanelWidth]
+					f[at] = t.To[at]
 				}
 			}
 		}

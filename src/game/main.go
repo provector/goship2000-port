@@ -94,7 +94,7 @@ func runGame(args []string, brandSplash bool) (code int) {
 			return
 		}
 		if v := recover(); v != nil {
-			code = showGameStartup(saves, fmt.Errorf("startup panic: %v", v))
+			code = showGameStartup(saves, diagnostics.StartupPanic(v))
 		}
 	}()
 
@@ -131,7 +131,11 @@ func runGame(args []string, brandSplash bool) (code int) {
 	}
 	defer owner.Close()
 	saves = filepath.Join(owner.Data, "saves")
-	paths, err := loadApplicationAt(owner.Install, owner.Data, *assets)
+	doc, err := configuration.InitializePlayerAt(filepath.Join(owner.Data, configuration.Filename), owner.Install)
+	var resolved configuration.Paths
+	if err == nil {
+		resolved, err = doc.ApplicationPaths(*assets)
+	}
 	if err != nil {
 		showGameStartup(saves, err)
 		var missing *configuration.MissingError
@@ -140,6 +144,7 @@ func runGame(args []string, brandSplash bool) (code int) {
 		}
 		return 1
 	}
+	paths := applicationPaths(resolved, owner.Data)
 	if *replayMiB != "" {
 		limit, e := configuration.ParseRecordingLimit(*replayMiB)
 		if e != nil {

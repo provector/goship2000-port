@@ -73,7 +73,7 @@ func decodeControls(d *Document, b []byte) (*Document, error) {
 	}
 	var version int
 	if e = json.Unmarshal(object["version"], &version); e != nil || (version < 1 || version > Version) {
-		return nil, fmt.Errorf("%s: unsupported controls version %s (supported1..4); preserved", path, object["version"])
+		return nil, fmt.Errorf("%s: unsupported controls version %s (supported 1..%d); preserved", path, object["version"], Version)
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
@@ -82,6 +82,9 @@ func decodeControls(d *Document, b []byte) (*Document, error) {
 	}
 	if e = dec.Decode(new(any)); e != io.EOF {
 		return nil, fmt.Errorf("%s: trailing controls JSON", path)
+	}
+	if _, explicit := object["axis_button_threshold"]; explicit && d.Config.AxisButtonThreshold == 0 {
+		return nil, fmt.Errorf("%s: axis button threshold must be 10–95 percent", path)
 	}
 	if e = d.Config.Validate(); e != nil {
 		return nil, fmt.Errorf("%s: %w (file preserved)", path, e)

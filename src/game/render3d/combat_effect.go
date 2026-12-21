@@ -65,6 +65,9 @@ func (f *frame) paintImpact(center Point, band int) {
 				for xx := left; xx < right; xx++ {
 					at := yy*layout.Width + xx
 					f.dst[at] = ink
+					if f.haze != nil {
+						f.haze.band[at] = 0
+					}
 					if f.scene.SkyMask != nil {
 						f.scene.SkyMask[at] = 0
 					}

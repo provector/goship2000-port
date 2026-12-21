@@ -91,6 +91,11 @@ func LoadApplicationAt(dir, data, assetsOverride string) (Paths, error) {
 	if e != nil {
 		return Paths{}, e
 	}
+	return d.ApplicationPaths(assetsOverride)
+}
+
+func (d *Document) ApplicationPaths(assetsOverride string) (Paths, error) {
+	dir, data := d.InstallDirectory(), filepath.Dir(d.Path)
 	c := d.Config
 	origin := "default-managed"
 	if _, ok := d.raw["assets"]; ok {

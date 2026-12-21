@@ -15,13 +15,17 @@ func TestPresetDraftAndPlacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Exercise the unchanged software-only preset panel.
+	if err := d.Config.GPU.Select(&d.Config.Runtime, configuration.Floating); err != nil {
+		t.Fatal(err)
+	}
 	d.Config.Runtime.PresentationMode = "stepped"
 	d.Config.Runtime.PresentationFPS = 37
 	d.Config.Runtime.SimulationResolution = "1280x1024"
 	d.Config.Runtime.AvoidancePolicy = configuration.AvoidanceLegacy
 	d.Config.SimplifiedFields = true
 	u := New(d)
-	if settings := Catalogue("settings"); settings[0].ID != "back" || settings[1].ID != "original" {
+	if settings := Catalogue("settings"); settings[0].ID != "back" || settings[1].ID != "port_preset" || settings[2].ID != "visibility" || settings[3].ID != "original" {
 		t.Fatal(settings[1].ID)
 	}
 	row := func(id string) int {
@@ -95,5 +99,45 @@ func TestPresetDraftAndPlacement(t *testing.T) {
 	disk, err := configuration.Load(d.Path)
 	if err != nil || disk.Config.Runtime != d.Config.Runtime {
 		t.Fatal("reopen", err)
+	}
+}
+
+func TestPortPadAndDraft(t *testing.T) {
+	d := newPadDriver(t)
+	d.u.home()
+	u := d.u
+	u.open("settings")
+	u.Table.Select(0, 0)
+	if e := u.Doc.Config.ApplyPortPreset("modern"); e != nil {
+		t.Fatal(e)
+	}
+	d.tap(padDown)
+	d.tap(padA)
+	if u.choicePicker == nil {
+		t.Fatal("missing preset picker", u.currentID())
+	}
+	d.tap(padUp)
+	d.tap(padB)
+	if u.Doc.Config.PortPreset() != "modern" {
+		t.Fatal("cancel")
+	}
+	d.tap(padA)
+	d.tap(padUp)
+	d.tap(padA)
+	if u.Doc.Config.PortPreset() != "original" {
+		t.Fatal("original")
+	}
+	d.tap(padDown)
+	d.tap(padA)
+	d.tap(padDown)
+	d.tap(padA)
+	if u.Doc.Config.PortPreset() != "custom" || !u.Doc.Config.ModernVisibility {
+		t.Fatal("custom")
+	}
+	d.tap(padA)
+	d.tap(padUp)
+	d.tap(padA)
+	if u.Doc.Config.PortPreset() != "original" {
+		t.Fatal("derived")
 	}
 }

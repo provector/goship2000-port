@@ -29,7 +29,30 @@ func (h *helpPanel) drawControls(s tcell.Screen, x, y, w int) {
 			return 0
 		}
 		if id == h.buttonPreviewAxis {
-			return controllers.ButtonPair(p, id).Value(state, false)
+			b := controllers.ButtonPair(p, id)
+			var v float64
+			for i, c := range [2]*controllers.Control{b.Negative, b.Positive} {
+				if c == nil {
+					continue
+				}
+				part := *c
+				part.Modifier = nil
+				down := h.previewControl(part, state)
+				if c.Modifier != nil {
+					down = h.previewControl(*c.Modifier, state) && down
+				}
+				if down {
+					if i == 0 {
+						v--
+					} else {
+						v++
+					}
+				}
+			}
+			if b.Invert {
+				return -v
+			}
+			return v
 		}
 		source, _ := controllers.CollectiveSource(p)
 		v := controllers.AxisValue(p, id, state, id == "flight.collective" && (controllers.CollectiveMode(p) == "absolute" || source == "slider"))
@@ -113,4 +136,14 @@ func (h *helpPanel) drawControls(s tcell.Screen, x, y, w int) {
 			s.SetContent(bx+4, by, '█', nil, tcell.StyleDefault.Foreground(yellow).Background(blue))
 		}
 	}
+}
+
+func (h *helpPanel) previewControl(c controllers.Control, state controllers.State) bool {
+	down := c.Active(state, h.threshold(), h.previewHeld[c])
+	if down {
+		h.previewHeld[c] = true
+	} else {
+		delete(h.previewHeld, c)
+	}
+	return down
 }

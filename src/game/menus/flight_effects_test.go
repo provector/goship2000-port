@@ -86,3 +86,31 @@ func TestFlightSpatialObservationsSurviveBatch(t *testing.T) {
 		t.Fatal("repeat or history change")
 	}
 }
+
+func TestAmigaBurstOwners(t *testing.T) {
+	v := &RenderingPreview{Flight: &FlightRuntime{Combat: &combat.State{}}, Initialized: &state.InitializedMission{Entities: make([]state.InitializedEntity, 4)}}
+	r := v.Flight
+	release := func(slot int, shooter byte, flags uint16, cue uint16) int {
+		r.Combat.Slots[slot] = combat.Projectile{Flags: flags, Shooter: shooter}
+		r.projectileGeneration[slot]++
+		e := combat.Event{Kind: "sound", Slot: slot, Command: cue}
+		if cue == 0 {
+			e.Kind = "launch"
+			e.Target = 1
+		}
+		return v.combatOccurrence(e).Owner
+	}
+	first := release(0, 0, 2, 7)
+	if first == 0 || release(1, 0, 2, 7) != first || release(0, 0, 2, 7) != first {
+		t.Fatal("one emitter split across slots or generations")
+	}
+	other := release(2, 1, 3, 0x29)
+	if other == first || other == 0 || release(3, 1, 3, 0) != other {
+		t.Fatal("independent emitter lost or split")
+	}
+	a, b := release(0, 0, 1, 7), release(0, 0, 1, 7)
+	bay := v.bayToggleSound().occurrence.Owner
+	if bay == 0 || a == b || a == first || b == first || bay == first || bay == other || bay == a || bay == b {
+		t.Fatal(first, other, a, b, bay)
+	}
+}

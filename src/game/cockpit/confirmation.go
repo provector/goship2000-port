@@ -84,7 +84,7 @@ func DrawSceneConfirmation(dst []byte, a *Assets, endMission bool) error {
 	for y := bounds.Top; y <= bounds.Bottom; y++ {
 		for x := bounds.Left; x <= bounds.Right; x++ {
 			at := y*320 + x
-			PutLogical(dst, at, a.ScenePresentation.ConfirmationRemap[dst[at]]+p.Background)
+			RemapLogical(dst, at, a.ScenePresentation.ConfirmationRemap, p.Background)
 		}
 	}
 	return a.Text(dst, p.Text, p.CenterX-half, p.TextY, p.Foreground, p.Style, Full)

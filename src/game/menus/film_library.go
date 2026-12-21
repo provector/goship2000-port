@@ -402,6 +402,7 @@ func (c *FrontEnd) activateFilmControl(key int) error {
 			c.recordDiagnostic(slog.LevelWarn, "replay", "play film", e)
 			return nil
 		}
+		c.restoreVisibility(pb)
 		c.Viewer = NewReplayViewer(pb)
 		c.Screen = ScreenReplay
 		c.Message = ""

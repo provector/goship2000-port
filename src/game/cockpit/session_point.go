@@ -6,26 +6,27 @@ import (
 )
 
 // DrawPointMenu shares the pause palette remap and centers the variable-width text.
-func (a *Assets) DrawPointMenu(dst []byte, lines []string, busy string, scale int) error {
+func (a *Assets) DrawPointMenu(dst []byte, lines []string, busy string, scale int) (Rect, error) {
 	if len(a.ScenePresentation.ConfirmationRemap) != 256 {
-		return fmt.Errorf("pause palette unavailable")
+		return Rect{}, fmt.Errorf("pause palette unavailable")
 	}
 	widths := make([]int, len(lines))
 	half := 0
 	for i, line := range lines {
 		w, e := a.textWidth(line, 2)
 		if e != nil {
-			return e
+			return Rect{}, e
 		}
 		widths[i] = w
 		half = max(half, (w+1)/2)
 	}
 	top := 96 - 6*len(lines)
-	return LogicalPass(dst, scale, func(p []byte) error {
-		for y := top - 5; y < top+12*len(lines)+2; y++ {
-			for x := max(0, 154-half); x <= min(319, 166+half); x++ {
+	panel := Rect{Left: max(0, 154-half), Right: min(319, 166+half), Top: top - 5, Bottom: top + 12*len(lines) + 1}
+	return panel, LogicalPass(dst, scale, func(p []byte) error {
+		for y := panel.Top; y <= panel.Bottom; y++ {
+			for x := panel.Left; x <= panel.Right; x++ {
 				i := y*320 + x
-				PutLogical(p, i, a.ScenePresentation.ConfirmationRemap[p[i]]+0xe8)
+				RemapLogical(p, i, a.ScenePresentation.ConfirmationRemap, 0xe8)
 			}
 		}
 		if busy != "" {

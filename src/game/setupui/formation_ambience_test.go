@@ -37,7 +37,7 @@ func TestFormationAmbienceIsIndependentOfSoundPreset(t *testing.T) {
 	// The persistence matrix is independent of pack parsing, covered separately.
 	ui.amiga.audio.valid = true
 	rows := soundEditionRows()
-	for mask := 0; mask < 16; mask++ {
+	for mask := 0; mask < 32; mask++ {
 		for _, enabled := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%02d/%t", mask, enabled), func(t *testing.T) {
 				for i, rs := range rows[1:] {
@@ -62,7 +62,7 @@ func TestFormationAmbienceIsIndependentOfSoundPreset(t *testing.T) {
 				expected := "custom"
 				if mask == 0 {
 					expected = "pc"
-				} else if mask == 15 {
+				} else if mask == 31 {
 					expected = "amiga"
 				}
 				if saved.Config.AmigaSquadFormationAmbience != enabled || rows[0].Get(&saved.Config) != expected || saved.Config.Audio != doc.Config.Audio || saved.Config.MusicVolume != 46 {

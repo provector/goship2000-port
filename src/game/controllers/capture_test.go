@@ -9,11 +9,14 @@ func TestFreshDiscreteEdgeWhilePriorAxisRemainsDeflected(t *testing.T) {
 			c := NewCapture("menu.selector1", st)
 			c.SuppressAxis(0, 0)
 			st.Buttons[0] = true
+			c.Update(st)
+			st.Buttons[0] = false
 			b, ok := c.Update(st)
 			if !ok || b.Control.Index != 0 {
 				t.Fatal(run, position, "fresh first press lost")
 			}
 			// Held across opening must release, even if the axis never does.
+			st.Buttons[0] = true
 			c = NewCapture("menu.selector1", st)
 			if _, ok = c.Update(st); ok {
 				t.Fatal("held accepted")
@@ -21,6 +24,8 @@ func TestFreshDiscreteEdgeWhilePriorAxisRemainsDeflected(t *testing.T) {
 			st.Buttons[0] = false
 			c.Update(st)
 			st.Buttons[0] = true
+			c.Update(st)
+			st.Buttons[0] = false
 			if _, ok = c.Update(st); !ok {
 				t.Fatal("fresh edge after release lost")
 			}

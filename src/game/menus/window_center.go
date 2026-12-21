@@ -99,3 +99,37 @@ func (s *graphicsWindow) settlePlacement() bool {
 	}
 	return true
 }
+
+// Fit only an unusable startup rectangle. All coordinates here are signed
+// screen coordinates in the same DPI context as the native client.
+func recoverClient(w displayWindow, area image.Rectangle, left, top, right, bottom int) displayWindow {
+	mw, mh := area.Dx()-left-right, area.Dy()-top-bottom
+	if mw < 320 || mh < 200 {
+		return w
+	}
+	if w.width < 320 || w.height < 200 {
+		w.width, w.height = configuration.DefaultWindowWidth, configuration.DefaultWindowHeight
+	}
+	if w.width <= mw && w.height <= mh {
+		// Allow the invisible resize border to overhang the monitor. Require
+		// a reachable strip of caption and a usable portion of the client.
+		band := max(1, top-max(left, right))
+		title := image.Rect(w.x, w.y-band, w.x+w.width, w.y)
+		visible := title.Intersect(area)
+		if visible.Dx() >= 160 && visible.Dy() == band && w.y+100 <= area.Max.Y {
+			return w
+		}
+	} else {
+		// Keep the requested aspect ratio without changing the saved preference.
+		if w.width*mh > w.height*mw {
+			w.height = max(200, w.height*mw/w.width)
+			w.width = mw
+		} else {
+			w.width = max(320, w.width*mh/w.height)
+			w.height = mh
+		}
+	}
+	at := centeredClient(area, w.width, w.height, left, top, right, bottom)
+	w.x, w.y = at.X, at.Y
+	return w
+}

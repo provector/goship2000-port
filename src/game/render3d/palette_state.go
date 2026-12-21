@@ -104,3 +104,48 @@ func (p *PaletteState) Colours() color.Palette {
 	}
 	return (world.Palette{RGB6: p.display[:]}).Colours()
 }
+
+// DisplayColours applies a temporary daytime bank change to a private DAC.
+// Reconstruct the wheel phase from the published bank, without ticking
+// animation or altering the mission's palette history or night toggle.
+func (r *Renderer) DisplayColours(scene Scene, p *PaletteState, bank string) color.Palette {
+	if p == nil || r == nil || r.Assets == nil || bank == "" || bank == scene.PaletteBank || scene.PaletteBank == "DARK" || p.Night() {
+		return p.Colours()
+	}
+	base, err := r.NewPaletteState(scene, p.banks[1][:])
+	if err != nil {
+		return p.Colours()
+	}
+	scene.PaletteBank = bank
+	alt, err := r.NewPaletteState(scene, p.banks[1][:])
+	if err != nil {
+		return p.Colours()
+	}
+	for k := range 6 {
+		var match = true
+		for i := range 18 {
+			if base.display[462+(i+3*k)%18] != p.banks[0][462+i] {
+				match = false
+				break
+			}
+		}
+		if match {
+			for i := range 18 {
+				alt.display[462+i] = alt.banks[0][462+(i+3*k)%18]
+			}
+			break
+		}
+	}
+	if p.pulseVisible {
+		scene.Environment.applyPalette(alt.display[:])
+	}
+	return alt.Colours()
+}
+
+// PublishWeather installs an already published effect on a fresh display,
+// without advancing the six-ink cycle or changing the phase token.
+func (p *PaletteState) PublishWeather(e *EnvironmentState) {
+	copy(p.display[:], p.banks[p.active][:])
+	e.applyPalette(p.display[:])
+	p.pulseVisible = e != nil && e.PulseVisible
+}

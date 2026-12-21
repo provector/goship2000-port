@@ -22,7 +22,7 @@ func TestSkyBlendOnlyOwnedPairAndOutsideUI(t *testing.T) {
 	for i, c := range indices {
 		out.Set(i, 0, p[c])
 	}
-	blendSkyPresentation(out, indices, mask, p, image.Rect(4, 0, 5, 1))
+	blendSkyPresentation(out, indices, mask, p, image.Rect(4, 0, 5, 1), nil)
 	if out.RGBAAt(0, 0).R != 0xa1 || out.RGBAAt(1, 0).R != 0xa1 || out.RGBAAt(2, 0).R != 0xa0 || out.RGBAAt(3, 0).R != 9 || out.RGBAAt(4, 0).R != 0xa1 {
 		t.Fatal(out.Pix)
 	}
@@ -62,7 +62,7 @@ func TestEuroSkyPresentationDoesNotChangeCanonicalFeedback(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		blendSkyPresentation(rgba, masked, scene.SkyMask, pal, image.Rectangle{})
+		blendSkyPresentation(rgba, masked, scene.SkyMask, pal, image.Rectangle{}, nil)
 		count := 0
 		for _, lo := range scene.SkyMask {
 			if lo >= 0xa0 && lo < 0xaf {

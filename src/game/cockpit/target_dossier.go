@@ -17,7 +17,7 @@ func DrawTargetDossierScaled(dst []byte, a *Assets, scale, centerX int, name, de
 		for y := 16; y <= 88; y++ {
 			for x := max(0, left); x <= min(319, left+220); x++ {
 				at := y*320 + x
-				PutLogical(p, at, a.ScenePresentation.ConfirmationRemap[p[at]]+0xc8)
+				RemapLogical(p, at, a.ScenePresentation.ConfirmationRemap, 0xc8)
 			}
 		}
 		// Source45D8 passes left+8 as the font window's left edge. LF and

@@ -24,6 +24,7 @@ type api struct {
 	createWindow        func(string, int32, int32, int32, int32, uint32) uintptr
 	destroyWindow       func(uintptr)
 	minSize             func(uintptr, int32, int32)
+	setTitle            func(uintptr, string)
 	size                func(uintptr, *int32, *int32)
 	flags               func(uintptr) uint32
 	icon                func(uintptr, uintptr)
@@ -34,6 +35,7 @@ type api struct {
 	createTexture       func(uintptr, uint32, int32, int32, int32) uintptr
 	updateTexture       func(uintptr, uintptr, *byte, int32) int32
 	destroyTexture      func(uintptr)
+	setTextureScaleMode func(uintptr, int32) int32
 	outputSize          func(uintptr, *int32, *int32) int32
 	clear               func(uintptr) int32
 	copyTexture         func(uintptr, uintptr, uintptr, *[4]int32) int32
@@ -53,7 +55,7 @@ func (a *api) bind(lib uintptr) error {
 		dst  any
 	}{
 		{"InitSubSystem", &a.init}, {"QuitSubSystem", &a.quit}, {"SetHint", &a.hint}, {"GetError", &a.lastError},
-		{"CreateWindow", &a.createWindow}, {"DestroyWindow", &a.destroyWindow}, {"SetWindowMinimumSize", &a.minSize}, {"GetWindowSize", &a.size}, {"GetWindowFlags", &a.flags}, {"SetWindowIcon", &a.icon}, {"CreateRGBSurfaceWithFormatFrom", &a.surface}, {"FreeSurface", &a.freeSurface},
+		{"CreateWindow", &a.createWindow}, {"DestroyWindow", &a.destroyWindow}, {"SetWindowMinimumSize", &a.minSize}, {"SetWindowTitle", &a.setTitle}, {"GetWindowSize", &a.size}, {"GetWindowFlags", &a.flags}, {"SetWindowIcon", &a.icon}, {"CreateRGBSurfaceWithFormatFrom", &a.surface}, {"FreeSurface", &a.freeSurface},
 		{"CreateRenderer", &a.createRenderer}, {"DestroyRenderer", &a.destroyRenderer}, {"CreateTexture", &a.createTexture}, {"UpdateTexture", &a.updateTexture}, {"DestroyTexture", &a.destroyTexture}, {"GetRendererOutputSize", &a.outputSize}, {"RenderClear", &a.clear}, {"RenderCopy", &a.copyTexture}, {"RenderPresent", &a.present},
 		{"WaitEventTimeout", &a.wait}, {"PollEvent", &a.poll}, {"StartTextInput", &a.startText}, {"StopTextInput", &a.stopText}, {"GetModState", &a.mods}, {"GetClipboardText", &a.clipboard}, {"strlen", &a.strlen}, {"free", &a.free},
 	} {
@@ -62,6 +64,11 @@ func (a *api) bind(lib uintptr) error {
 			return fmt.Errorf("SDL_%s: %w", f.name, e)
 		}
 		purego.RegisterFunc(f.dst, p)
+	}
+	// SDL 2.0.12 added per-texture filtering. Older system libraries
+	// can still use the existing nearest-neighbour rendering path.
+	if p, err := sdlruntime.Symbol(lib, "SDL_SetTextureScaleMode"); err == nil {
+		purego.RegisterFunc(&a.setTextureScaleMode, p)
 	}
 	return nil
 }

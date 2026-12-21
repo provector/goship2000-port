@@ -7,6 +7,7 @@ import (
 	"gunship2000-assets/game/replay"
 	sound "gunship2000-assets/game/sounds"
 	gamestate "gunship2000-assets/game/state"
+	"gunship2000-assets/internal/atmosphere"
 	"image"
 	"path/filepath"
 	"strings"
@@ -48,9 +49,15 @@ type RosterDraft struct {
 }
 
 type FrontEnd struct {
-	crash            *crashPresentation
-	gps              preflightGPSConfig
-	SimplifiedFields bool // Host display preference, including during film playback and practice.
+	CareerEndPresentation string `json:"-"`
+	crash                 *crashPresentation
+	gps                   preflightGPSConfig
+	combinedForecast      bool
+	ModernLongbow         bool
+	ModernVisibility      bool
+	Atmosphere            atmosphere.Settings
+	filmVisibility        map[filmVisibilityKey]filmDescription
+	SimplifiedFields      bool // Host display preference, including during film playback and practice.
 
 	inputTrace                     *flightInputTrace
 	RecordingLimit                 configuration.RecordingLimit `json:"-"`
@@ -93,6 +100,7 @@ type FrontEnd struct {
 	TransitionGroups               []int
 	transitionNext, transitionHold int
 	previousScreen                 Screen
+	gpuPresented                   bool
 	quitBackground                 []byte
 	pointerX, pointerY             int
 	pointerInside                  bool
@@ -122,6 +130,19 @@ type FrontEnd struct {
 func NewFrontEnd(assets *assetdata.OfficeAssets, store *gamestate.SaveStore) (*FrontEnd, error) {
 	if assets == nil || assets.Menus == nil || store == nil {
 		return nil, fmt.Errorf("front end requires prepared menu assets and a save store")
+	}
+	roster := store.State()
+	if roster.SelectedPilotID == "" {
+		for _, pilot := range roster.Slots {
+			if pilot != nil {
+				// Office selection identifies the record. Pilot status still governs flight and recovery.
+				roster.SelectedPilotID = pilot.ID
+				if err := store.Commit(roster); err != nil {
+					return nil, err
+				}
+				break
+			}
+		}
 	}
 	c := &FrontEnd{MissionDirectory: filepath.Join(store.Directory, "missions"), FilmDirectory: filepath.Join(store.Directory, "replays"), SummaryDirectory: store.Directory, Menus: assets.Menus, Store: store, Screen: ScreenOffice, Highlight: -1, viewRevision: store.State().Revision}
 	state := store.State().OfficeState()
@@ -473,8 +494,14 @@ func (c *FrontEnd) Handle(a Actions) error {
 			c.quitFadeBackground = c.crash.draw(nil)
 		} else if c.fade != nil {
 			c.quitFadeBackground = c.fadeSource()
+		} else if art := c.careerEndArtwork(); art != nil {
+			c.quitFadeBackground = c.careerEndFrame(art, nil)
 		}
-		c.quitBackground = c.frameBody()
+		if c.gpuPresented && c.Screen == ScreenScene && c.crash == nil && c.fade == nil && c.Rendering != nil && c.Rendering.GPS == nil {
+			c.quitBackground = nil
+		} else {
+			c.quitBackground = c.frameBody()
+		}
 		c.previousScreen = c.Screen
 		c.Screen = ScreenQuit
 		return nil
@@ -487,7 +514,11 @@ func (c *FrontEnd) Handle(a Actions) error {
 		if c.fade != nil {
 			c.quitFadeBackground = c.fadeSource()
 		}
-		c.quitBackground = c.frameBody()
+		if c.gpuPresented && c.Screen == ScreenScene && c.crash == nil && c.fade == nil && c.Rendering != nil && c.Rendering.GPS == nil {
+			c.quitBackground = nil
+		} else {
+			c.quitBackground = c.frameBody()
+		}
 		c.previousScreen = c.Screen
 		c.sceneEndConfirmation = true
 		c.Screen = ScreenQuit

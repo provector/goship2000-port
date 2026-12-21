@@ -18,6 +18,8 @@ func TestDirectionsEightButtonsAndIndependentAnalogRoundtrip(t *testing.T) {
 		state := neutral()
 		capture := NewCapture(d.ID, state)
 		state.Buttons[i] = true
+		capture.Update(state)
+		state.Buttons[i] = false
 		binding, done := capture.Update(state)
 		if !done || binding.Control.Kind != "button" {
 			t.Fatal("direction button capture", d.ID)
@@ -61,11 +63,15 @@ func TestEndpointFreshNeutralAndPartialExistingPair(t *testing.T) {
 	s.Axes[0] = 0
 	c := NewCapture("flight.roll_left", s)
 	s.Axes[0] = -1
+	c.Update(s)
+	s.Axes[0] = 0
 	b, done := c.Update(s)
-	if !done || b.Control.Kind != "axis_endpoint" || b.Control.Sign != -1 {
+	if !done || b.Control.Kind != "axis_travel" || b.Control.Sign != -1 {
 		t.Fatal("negative endpoint", b, done)
 	}
+	s.Axes[0] = -1
 	next := NewCapture("flight.roll_right", s)
+	next.SuppressAxis(0, b.Control.Rest)
 	s.Axes[0] = 1
 	if _, done = next.Update(s); done {
 		t.Fatal("opposite captured without fresh neutral")
@@ -73,7 +79,10 @@ func TestEndpointFreshNeutralAndPartialExistingPair(t *testing.T) {
 	s.Axes[0] = 0
 	next.Update(s)
 	s.Axes[0] = 1
+	next.Update(s)
+	s.Axes[0] = 0
 	positive, done := next.Update(s)
+	s.Axes[0] = 1
 	if !done || positive.Control.Sign != 1 {
 		t.Fatal("positive endpoint")
 	}
@@ -90,7 +99,7 @@ func TestEndpointFreshNeutralAndPartialExistingPair(t *testing.T) {
 	if pair.Value(s, false) != 1 {
 		t.Fatal("partial pair no longer usable")
 	}
-	cfg.Version = 2
+	cfg.Version = 5
 	cfg.Profiles[p.ID] = p
 	if e := cfg.Validate(); e != nil {
 		t.Fatal(e)
@@ -193,6 +202,8 @@ func TestBothEndpointsReopenBeforeAndAfterSingleClear(t *testing.T) {
 		}
 		capture := NewCapture(id, s)
 		s.Axes[0] = float64(sign)
+		capture.Update(s)
+		s.Axes[0] = 0
 		b, done := capture.Update(s)
 		if !done {
 			t.Fatal("endpoint not captured")

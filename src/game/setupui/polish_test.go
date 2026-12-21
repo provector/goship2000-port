@@ -13,7 +13,11 @@ func TestHeaderRuleCategoryFullWidthAndSelection(t *testing.T) {
 	u := controllerUIForController(t)
 	c := u.controllers
 	for _, advanced := range []bool{false, true} {
-		u.openControllerEditor(advanced)
+		screen := "basic"
+		if advanced {
+			screen = "advanced"
+		}
+		u.openControllerEditor(screen)
 		for _, width := range []int{76, 80, 124, 76} {
 			s := frame(t, u, width, 24)
 			x, y, w, _ := c.table.GetInnerRect()
@@ -153,7 +157,7 @@ func TestAllDirectionUICaptureSaveClearAndReopen(t *testing.T) {
 	u := controllerUIForController(t)
 	c := u.controllers
 	c.session.Version = 1
-	u.openControllerEditor(true)
+	u.openControllerEditor("advanced")
 	for i, d := range controllers.AxisDirections {
 		for row, a := range c.actionRows {
 			if a.ID == d.ID {
@@ -163,6 +167,8 @@ func TestAllDirectionUICaptureSaveClearAndReopen(t *testing.T) {
 		u.beginCapture(d.ID)
 		ss := c.snapshot
 		ss.States[0].Buttons[i] = true
+		u.applyControllerSnapshot(ss)
+		ss.States[0].Buttons[i] = false
 		u.applyControllerSnapshot(ss)
 		if c.capture != nil || c.pending != nil {
 			t.Fatal("UI direction capture incomplete", d.ID)
@@ -192,7 +198,7 @@ func TestAllDirectionUICaptureSaveClearAndReopen(t *testing.T) {
 			t.Fatal("UI saved direction lost", d.ID)
 		}
 	}
-	u.openControllerEditor(true)
+	u.openControllerEditor("advanced")
 	c.returnRow, c.returnCol = 5, 2
 	u.beginCapture("flight.pitch_forward")
 	u.App.GetInputCapture()(tcell.NewEventKey(tcell.KeyRune, ' ', 0))
@@ -217,7 +223,7 @@ func TestDirectionPreviewDoesNotOverwriteIndependentAnalog(t *testing.T) {
 	u := controllerUIForController(t)
 	u.Doc.Config.Runtime.SwapYawRollAxis = false // Retained Q22 Off interpretation; Q3 swap has a separate fixture.
 	c := u.controllers
-	u.openControllerEditor(true)
+	u.openControllerEditor("advanced")
 	c.draft.Bindings["flight.roll"] = controllers.Binding{Kind: "axis", Axis: 0}
 	controllers.SetBinding(c.draft, "flight.roll_left", controllers.Binding{Kind: "control", Control: &controllers.Control{Kind: "button", Index: 0}})
 	ss := c.snapshot
@@ -239,7 +245,7 @@ func TestDirectionPreviewDoesNotOverwriteIndependentAnalog(t *testing.T) {
 		t.Fatal("preview replaced analog")
 	}
 	u.finishControllerEditor(true)
-	u.openControllerEditor(false)
+	u.openControllerEditor("basic")
 	s = frame(t, u, 76, 24)
 	ch, _, _, _ = s.GetContent(14, 8)
 	s.Fini()

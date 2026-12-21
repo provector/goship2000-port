@@ -20,7 +20,8 @@ func TestPausedGraphics(t *testing.T) {
 			t.Fatal(screen)
 		}
 	}
-	for _, r := range configuration.DisplayResolutions() {
+	for _, r := range (configuration.GraphicsDevice{OpenGL: true}).Sizes(configuration.DisplayResolutions()) {
+		g.gpu.OpenGL = configuration.ExtendedSize(r)
 		g.draft.runtime.SetResolution(r)
 		applyDisplay(c, g.draft.runtime)
 		g.dirty = true
@@ -39,9 +40,20 @@ func TestPausedGraphics(t *testing.T) {
 			t.Fatal(r, d)
 		}
 	}
+	g.gpu.OpenGL = false
 	for _, row := range []int{1, 2, 3, 4} {
 		g.row = row
 		g.cycle(1)
+		if row == 1 {
+			if !g.gpu.OpenGL || !g.gpu.Legacy {
+				t.Fatal(g.values())
+			}
+			g.cycle(1)
+			if !g.gpu.OpenGL || g.gpu.Legacy {
+				t.Fatal(g.values())
+			}
+			g.cycle(1)
+		}
 	}
 	if g.draft.runtime.FloatingGeometry || g.draft.runtime.PresentationMode != "stepped" || !g.draft.meter || g.draft.window.String() != "640x480" {
 		t.Fatal(g.values())
@@ -101,11 +113,15 @@ func TestWindowTraversalAfterConstrainedPreview(t *testing.T) {
 	g.cycle(1)
 	g.draft.window.height = 831 // compositor constrained the requested 1280x1024.
 	g.cycle(1)
+	if g.draft.window.String() != "1600x1200" {
+		t.Fatal(g.values())
+	}
+	g.cycle(1)
 	if g.draft.window.String() != configuration.BorderlessLabel {
 		t.Fatal(g.values())
 	}
 	for _, delta := range []int{-1, 1} {
-		for range 12 {
+		for range len(configuration.WindowChoices()) * 2 {
 			g.cycle(delta)
 		}
 		if g.draft.window.String() != configuration.BorderlessLabel {

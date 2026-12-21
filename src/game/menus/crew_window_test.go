@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	assetdata "gunship2000-assets/game/assets"
 	"gunship2000-assets/game/configuration"
+	"gunship2000-assets/game/replay"
 	gamestate "gunship2000-assets/game/state"
 	"os"
 	"path/filepath"
@@ -181,6 +182,12 @@ func TestConnectedInactiveRecovery(t *testing.T) {
 	}
 	options := configuration.Defaults()
 	c.Runtime = options
+	// This roster exercise requires the historical fatal fuel-damage policy.
+	// Current mechanics can legitimately end in a live disabled contact.
+	c.simulationProfile = replay.V45Compatibility
+	anchor := developmentScenarioController(t, "critical-fuel-hit")
+	c.enemyLaunchRules = anchor.Rendering.Initialized.EnemyRules
+	anchor.AbandonFilmRecording()
 	meta, err := c.ConfigureDevelopmentScenario("critical-fuel-hit")
 	if err != nil {
 		t.Fatal(err)

@@ -84,7 +84,7 @@ func (a *Assets) remapMFD(dst []byte, d Definition, secondary bool, flags byte) 
 	for y := y0; y <= y1; y++ {
 		for x := x0; x <= x1; x++ {
 			at := y*320 + x
-			PutLogical(dst, at, a.ScenePresentation.ConfirmationRemap[dst[at]]+0x15)
+			PutLogical(dst, at, a.ScenePresentation.ConfirmationRemap[readLogical(dst, at)]+0x15)
 		}
 	}
 	return nil

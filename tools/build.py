@@ -27,6 +27,7 @@ def source_id():
                 continue
             if (p.suffix in {".go", ".syso"} or parts[0] == "internal" or
                     parts == ("game", "render3d", "semantic_materials.json") or
+                    parts in (("game","glterrain","ground-detail.rgba8"), ("game","glterrain","surface-detail.rgba8")) or
                     parts[:2] in {("game", "docs"), ("game", "logview")}):
                 inputs.append(p)
     for p in sorted(inputs, key=lambda path: path.relative_to(MODULE).as_posix()):
@@ -51,8 +52,10 @@ def support_archive(dest):
             z.writestr(info, p.read_bytes())
 
 
-def runtime_files(dest, target):
+def runtime_files(dest, target, go):
     shutil.copy2(MODULE/"DISTRIBUTION-README.txt", dest/"README.txt")
+    shutil.copy2(ROOT/"LICENSE", dest)
+    shutil.copy2(ROOT/"ARTWORK-LICENSE.md", dest)
     shutil.copy2(ROOT/"distrib/Licenses.txt", dest)
     shutil.copy2(MODULE/"game/docs/GoShip_2000_Copy_Protection_Codes.txt", dest)
     support_archive(dest/"support.g2pak")
@@ -75,6 +78,19 @@ def runtime_files(dest, target):
         if target == "linux-arm64":
             renderer = MODULE/"internal/raylibruntime/linux-arm64/libraylib.so.6.0.0"
             shutil.copy2(renderer, dest/"lib")
+        else:
+            # Ship the pinned desktop library too. The default embedded loader
+            # can expose a partially written shared object to another process.
+            libs = Path(go("list", "-mod=readonly", "-f", "{{.Dir}}",
+                           "github.com/gen2brain/raylib-go/raylib"))/"libs"
+            name = "libraylib.so.6.0.0"
+            with tarfile.open(libs/"raylib-6.0_linux_amd64.tar.gz", "r:gz") as archive:
+                member = archive.getmember(name)
+                if not member.isfile():
+                    raise ValueError("Missing desktop raylib")
+                with archive.extractfile(member) as src, (dest/"lib"/name).open("xb") as dst:
+                    shutil.copyfileobj(src, dst)
+            shutil.copy2(libs/"LICENSE", dest/"lib/raylib-LICENSE")
         for p in (MODULE/"internal/distrib").glob("*.desktop"):
             shutil.copy2(p,dest)
         shutil.copytree(MODULE/"internal/distrib/share",dest/"share")
@@ -109,15 +125,13 @@ def main():
         if name == "setup" and osname == "windows":
             ld += " -H=windowsgui"
         tags = ["devtools"] if args.flavor == "DEBUG" else []
-        if args.target == "linux-arm64":
-            # The upstream embedded desktop GL build requires GL 3.3. Load
-            # our GLES build beside the executable, including during go init.
+        if osname == "linux":
             tags.append("raylib_no_embed")
             ld += " -r $ORIGIN/lib"
         tag_args = ["-tags", ",".join(tags)] if tags else []
         go("build","-mod=readonly","-trimpath","-buildvcs=false",*tag_args,"-ldflags",ld,"-o",
            str(dest/(name+(".exe" if osname=="windows" else ""))),pkg)
-    runtime_files(dest,args.target)
+    runtime_files(dest,args.target,go)
     if args.package:
         if osname=="windows":
             with zipfile.ZipFile(str(dest)+".zip","w",zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:

@@ -215,3 +215,52 @@ func TestStartupSelectorPressAcrossHandoffs(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeCreditsRetainTitleOwnerUntilOffice(t *testing.T) {
+	for _, skip := range []bool{false, true} {
+		c := sourceFrontEnd(t, true)
+		a := testStartupAssets()
+		a.Stages[0].Frames[0].HoldSeconds = .1
+		f := &a.Stages[1].Frames[0]
+		f.HoldSeconds = .1
+		for i := range f.Pixels {
+			f.Pixels[i] = 230
+		}
+		original := bytes.Clone(f.Pixels)
+		if e := c.BeginStartup(a); e != nil {
+			t.Fatal(e)
+		}
+		c.Startup.Advance(.19)
+		if c.Startup.creditPage != nil {
+			t.Fatal("original content shortened")
+		}
+		for i := 0; i < 4; i++ {
+			c.Startup.Advance(.25)
+		}
+		pixels, _ := c.Startup.Current()
+		if c.Startup.Stage != 1 || c.Startup.Frame != 0 || c.Startup.titleCount != 0 || bytes.Equal(original, pixels) || !bytes.Equal(original, f.Pixels) {
+			t.Fatal("card changed original image, stage or effects")
+		}
+		if skip {
+			latch := inputLatch{}
+			held := Buttons{LeftMouse: true, Inside: true, X: 184, Y: 70}
+			act(t, c, latch.Read(held))
+			act(t, c, latch.Read(held))
+		} else {
+			for i := 0; i < 14; i++ {
+				if e := c.AdvanceStartup(.25); e != nil {
+					t.Fatal(e)
+				}
+			}
+			if c.Screen != ScreenStartup {
+				t.Fatal("card ended early")
+			}
+			if e := c.AdvanceStartup(.25); e != nil {
+				t.Fatal(e)
+			}
+		}
+		if c.Screen != ScreenOffice || c.Startup.creditPage != nil {
+			t.Fatal("Office handoff or cleanup")
+		}
+	}
+}

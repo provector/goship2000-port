@@ -205,7 +205,9 @@ func init() {
 		{"preflight.options", "Preflight / Roster", "Mission options", "—", "menus/front_end.go/mission_session.go/n4_debrief.go: AREA selection; contextual Enter", "supported", []string{"preflight", "roster"}, false},
 		{"preflight.ack", "Preflight / Roster", "Final acknowledgement", "—", "menus/front_end.go/mission_session.go/n4_debrief.go: AREA selection; contextual Enter", "supported", []string{"preflight", "roster"}, false},
 		{"window.fullscreen", "Window / Time", "Session fullscreen toggle", "Alt+F11", "menus/renderer_window.go, window_shortcuts.go; session window shortcut", "supported", []string{"*"}, false},
-		{"window.session_point", "Window / Time", "Live mission Save/Load", "Alt+L", "menus/session_point_window.go; one fixed session point in an eligible recorded sortie", "supported", []string{"flight"}, false},
+		{"window.graphics", "Window / Time", "Graphics Options", "Alt+O", "menus/graphics_options.go: live scene or practice cockpit", "supported", []string{"flight"}, false},
+		{"window.save_mission", "Window / Time", "Save Mission", "Alt+K", "Save or replace the live mission point when a save remains.", "supported", []string{"flight"}, false},
+		{"window.session_point", "Window / Time", "Load Mission", "Alt+L", "Restore the live mission point.", "supported", []string{"flight"}, false},
 		{"window.release_mouse", "Window / Time", "Release mouse capture", "Ctrl+F10", "menus/renderer_window.go, window_shortcuts.go; Q1.3 chord consumed before simulation; PC manual printed22–23", "supported", []string{"*"}, false},
 		{"window.quit", "Window / Time", "Quit confirmation", "Alt+Q", "menus/renderer_window.go, window_shortcuts.go; Q1.3 chord consumed before simulation; PC manual printed22–23", "supported", []string{"*"}, false},
 		{"window.faster", "Window / Time", "Increase live compression", "]", "menus/renderer_window.go, window_shortcuts.go; Q1.3 chord consumed before simulation; PC manual printed22–23", "supported", []string{"flight"}, false},
@@ -220,6 +222,9 @@ func init() {
 }
 
 func ActionByID(id string) (Action, bool) {
+	if a, ok := splitAction(id); ok {
+		return a, true
+	}
 	if d, ok := DirectionByID(id); ok {
 		return directionAction(d), true
 	}

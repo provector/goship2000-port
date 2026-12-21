@@ -14,6 +14,8 @@ type Image struct {
 }
 
 type Definition struct {
+	// Only the derived panel has bare screens extending through both endpoints.
+	fullAperture    bool
 	Parameters      [74]int16
 	SpanReplacement uint16
 	Colours         [6]byte
@@ -33,6 +35,7 @@ type Vector struct {
 }
 
 type Assets struct {
+	Longbow               *Assets `json:"-"`
 	Schema                int
 	Images                map[string]Image
 	Definitions           map[string]Definition

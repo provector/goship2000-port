@@ -1,7 +1,10 @@
 package menus
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -50,6 +53,7 @@ func TestLargeP4ProductionRecording(t *testing.T) {
 		t.Fatal(e)
 	}
 	c := renderingController(t)
+	c.FilmDirectory = out
 	startRendering(t, c)
 	jFinishFade(t, c)
 	p := c.Rendering
@@ -58,7 +62,10 @@ func TestLargeP4ProductionRecording(t *testing.T) {
 	}
 	start := time.Now()
 	count := 0
-	for p.filmRecorder.Spool.Bytes() < 70<<20 {
+	// Block compression stores roughly 90 bytes per GPS tick. Measure
+	// stored bytes and keep a separate upper bound on the generation work.
+	const target = 70 << 20
+	for p.filmRecorder.Spool.Bytes() <= target {
 		// Actual independent70Hz write-capable modal updates; keep cursor bounded
 		// using real reversal/release and source ramp/filter, not state assignment.
 		if count%40 == 0 {
@@ -75,29 +82,45 @@ func TestLargeP4ProductionRecording(t *testing.T) {
 		if p.filmRecorder.Error != "" {
 			t.Fatal(p.filmRecorder.Error)
 		}
-		if count > 150000 {
+		if count >= 1_000_000 {
 			t.Fatal("size target not reached", p.filmRecorder.Spool.Bytes())
 		}
 	}
 	c.closeGPS()
 	endFilm(t, c)
-	f, e := c.SealRecordedFilm()
+	// Detached snapshots are intentionally bounded to 64 MiB. Exercise the
+	// same file-backed publication and indexed reader as the film library.
+	f, e := c.sealedRecording()
+	if e != nil || f == nil {
+		t.Fatal("seal", e)
+	}
+	n, id := f.OperationCount(), f.Header.ID
+	if e = (replay.Store{Root: out}).PublishLast(f); e != nil {
+		t.Fatal(e)
+	}
+	path := filepath.Join(out, "Last Mission.g2r")
+	file, e := os.Open(path)
 	if e != nil {
 		t.Fatal(e)
 	}
-	b, e := replay.Marshal(f)
+	h := sha256.New()
+	size, e := io.Copy(h, file)
+	file.Close()
+	if e != nil || size <= target || size > 128<<20 {
+		t.Fatal("actual framed size", size, e)
+	}
+	digest := fmt.Sprintf("%x", h.Sum(nil))
+	f, e = replay.OpenFile(path)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if len(b) <= 64<<20 || len(b) > 128<<20 {
-		t.Fatal("actual framed size", len(b))
+	if f.OperationCount() != n || f.Header.ID != id {
+		t.Fatal("reopened film identity changed")
 	}
-	if e = os.WriteFile(filepath.Join(out, "large.g2r"), b, 0600); e != nil {
-		t.Fatal(e)
-	}
-	f, e = replay.Unmarshal(b)
-	if e != nil {
-		t.Fatal(e)
+	for _, i := range []int{n - 1, n / 2, 0} {
+		if _, err := f.OperationAt(i); err != nil {
+			t.Fatal(i, err)
+		}
 	}
 	recordTime := time.Since(start)
 	verifyStart := time.Now()
@@ -112,7 +135,14 @@ func TestLargeP4ProductionRecording(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	report, _ := json.MarshalIndent(map[string]any{"bytes": len(b), "operations": len(f.Operations), "steps": f.End.Steps, "gps_ticks": count, "film_sha256": replay.BytesDigest(b), "record_marshal_seconds": recordTime.Seconds(), "playback_seconds": time.Since(verifyStart).Seconds(), "new_recording_limit": int64(c.RecordingLimit), "read_ceiling": replay.MaxBytes, "label": "Reached production keyboard GPS stress and ordinary generated ending; no padding/no invented suffix; not human continuous flight"}, "", "  ")
+	rewound, err := RewindFilmPlayback(c.Office.Assets, q, configuration.Defaults())
+	if err != nil || rewound.Cursor != 0 {
+		t.Fatal("rewind", err)
+	}
+	if err = rewound.Step(); err != nil {
+		t.Fatal(err)
+	}
+	report, _ := json.MarshalIndent(map[string]any{"bytes": size, "operations": n, "steps": f.End.Steps, "gps_ticks": count, "film_sha256": digest, "record_publish_seconds": recordTime.Seconds(), "playback_seconds": time.Since(verifyStart).Seconds(), "new_recording_limit": int64(c.RecordingLimit), "read_ceiling": replay.MaxBytes, "label": "Reached production keyboard GPS stress and ordinary generated ending; no padding/no invented suffix; not human continuous flight"}, "", "  ")
 	if e = os.WriteFile(filepath.Join(out, "result.json"), report, 0600); e != nil {
 		t.Fatal(e)
 	}

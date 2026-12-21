@@ -1,0 +1,135 @@
+{
+  "atmosphere_debug": {
+    "attenuation_divergence": 50,
+    "force_visibility": "Automatic",
+    "good_fade_start": 85,
+    "limited_fade_start": 40,
+    "maximum_attenuation": 50,
+    "poor_fade_start": 0,
+    "profiles": [
+      {
+        "curve": "Smooth",
+        "full": 81920,
+        "maximum": 100,
+        "start": 57344
+      },
+      {
+        "curve": "Smooth",
+        "full": 73728,
+        "maximum": 65,
+        "start": 49152
+      },
+      {
+        "curve": "Smooth",
+        "full": 24576,
+        "maximum": 65,
+        "start": 0
+      },
+      {
+        "curve": "Smooth",
+        "full": 16384,
+        "maximum": 90,
+        "start": 0
+      }
+    ]
+  },
+  "draw_fps_cpu": false,
+  "graphics_device": {
+    "adapter": "Automatic",
+    "entire_objects": true,
+    "entire_terrain": true,
+    "opengl": true,
+    "pattern_motion": "Software Replica",
+    "weather": {
+      "density": 200,
+      "intensity": 200,
+      "mode": "Enhanced",
+      "profiles": [
+        {
+          "gains": [
+            200,
+            200,
+            160,
+            160
+          ],
+          "set": true
+        },
+        {
+          "gains": [
+            200,
+            200,
+            160,
+            160
+          ],
+          "set": true
+        },
+        {
+          "gains": [
+            200,
+            200,
+            160,
+            160
+          ],
+          "set": true
+        },
+        {
+          "gains": [
+            200,
+            200,
+            160,
+            160
+          ],
+          "set": true
+        },
+        {
+          "gains": [
+            200,
+            200,
+            160,
+            160
+          ],
+          "set": true
+        },
+        {
+          "gains": [
+            200,
+            200,
+            160,
+            160
+          ],
+          "set": true
+        },
+        {
+          "gains": [
+            200,
+            200,
+            160,
+            160
+          ],
+          "set": true
+        }
+      ],
+      "speed": 160,
+      "wind": 160
+    }
+  },
+  "modern_visibility": true,
+  "runtime": {
+    "disable_enemy_ai": false,
+    "disable_wingmen_ai": false,
+    "drawing_distance": {
+      "disable_improved_visibility": false,
+      "disable_object_lod": true,
+      "disable_vegetation_lod": true,
+      "objects": 8,
+      "terrain": 8
+    },
+    "floating_point_rendering": true,
+    "presentation_fps": 60,
+    "presentation_mode": "smooth",
+    "simulation_resolution": "1600x1200"
+  },
+  "window_height": 1200,
+  "window_width": 1600,
+  "modern_longbow": true
+}

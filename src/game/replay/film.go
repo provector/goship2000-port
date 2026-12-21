@@ -119,6 +119,8 @@ const T5AuthoredCompatibility = "native-obstacle-clearance-stepT5-authored-v1"
 const U24Compatibility = "native-low-city-stepU24-v1"
 const U24AuthoredCompatibility = "native-low-city-stepU24-authored-v1"
 
+// New launches with corrected physical parking use the existing simulation policy field.
+const LaunchClearanceCompatibility = "native-launch-clearance-v1"
 const CarrierArrivalCompatibility = "native-carrier-arrival-v1"
 const CarrierArrivalAuthoredCompatibility = "native-carrier-arrival-authored-v1"
 
@@ -143,7 +145,7 @@ const V45Compatibility = "native-engine-power-v45-v1"
 const V45AuthoredCompatibility = "native-engine-power-v45-authored-v1"
 
 func (f *Film) EnginePowerMechanics() bool {
-	return f != nil && (f.Header.Simulation == CarrierArrivalCompatibility || f.Header.Simulation == CarrierArrivalAuthoredCompatibility || f.Header.Simulation == CarrierMastCompatibility || f.Header.Simulation == CarrierMastAuthoredCompatibility || f.Header.Simulation == CoordinatedRoutesCompatibility || f.Header.Simulation == CoordinatedRoutesAuthoredCompatibility || f.Header.Simulation == RouteAcquisitionCompatibility || f.Header.Simulation == RouteAcquisitionAuthoredCompatibility || f.Header.Simulation == ManeuverCompatibility || f.Header.Simulation == ManeuverAuthoredCompatibility || f.Header.Simulation == W31Compatibility || f.Header.Simulation == W31AuthoredCompatibility || f.Header.Simulation == W3Compatibility || f.Header.Simulation == W3AuthoredCompatibility || f.Header.Simulation == V45Compatibility || f.Header.Simulation == V45AuthoredCompatibility)
+	return f != nil && (f.Header.Simulation == LaunchClearanceCompatibility || f.Header.Simulation == CarrierArrivalCompatibility || f.Header.Simulation == CarrierArrivalAuthoredCompatibility || f.Header.Simulation == CarrierMastCompatibility || f.Header.Simulation == CarrierMastAuthoredCompatibility || f.Header.Simulation == CoordinatedRoutesCompatibility || f.Header.Simulation == CoordinatedRoutesAuthoredCompatibility || f.Header.Simulation == RouteAcquisitionCompatibility || f.Header.Simulation == RouteAcquisitionAuthoredCompatibility || f.Header.Simulation == ManeuverCompatibility || f.Header.Simulation == ManeuverAuthoredCompatibility || f.Header.Simulation == W31Compatibility || f.Header.Simulation == W31AuthoredCompatibility || f.Header.Simulation == W3Compatibility || f.Header.Simulation == W3AuthoredCompatibility || f.Header.Simulation == V45Compatibility || f.Header.Simulation == V45AuthoredCompatibility)
 }
 
 const U26Compatibility = "native-flight-resilience-stepU26-v1"

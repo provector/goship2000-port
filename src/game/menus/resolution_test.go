@@ -43,7 +43,7 @@ func TestSceneMotion(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	for _, mode := range []string{"320x200", "640x400", "640x480", "800x600", "1024x768", "1280x1024"} {
+	for _, mode := range []string{"320x200", "400x300", "640x400", "640x480", "800x600", "1024x768", "1280x1024", "1600x1200"} {
 		for _, name := range []string{"euro6-pad", "euro8-field", "euro-trees", "jungle", "gulf", "antarctic"} {
 			s := scenes[name]
 			s.Resolution = mode
@@ -137,7 +137,7 @@ func TestPlaybackAndCockpit(t *testing.T) {
 		t.Fatal(e)
 	}
 	var reference map[string]string
-	for _, mode := range []string{"320x200", "640x400", "640x480", "800x600", "1024x768", "1280x1024"} {
+	for _, mode := range []string{"320x200", "400x300", "640x400", "640x480", "800x600", "1024x768", "1280x1024", "1600x1200"} {
 		cfg := configuration.Defaults()
 		cfg.SimulationResolution = mode
 		q, e := NewFilmPlayback(assets, film, cfg)
@@ -228,7 +228,7 @@ func TestPlaybackAndCockpit(t *testing.T) {
 }
 
 func TestMousePictureMapping(t *testing.T) {
-	for _, mode := range []string{"320x200", "640x400", "640x480", "800x600", "1024x768", "1280x1024"} {
+	for _, mode := range []string{"320x200", "400x300", "640x400", "640x480", "800x600", "1024x768", "1280x1024", "1600x1200"} {
 		s := render3d.Scene{Resolution: mode}
 		l := s.Layout()
 		for _, win := range [][2]int{{1280, 1024}, {1900, 900}, {800, 600}} {
@@ -251,7 +251,7 @@ func TestCarrierAndRepeatedSizeChanges(t *testing.T) {
 	p := c.Rendering
 	v := NewReplayViewer(&FilmPlayback{Engine: c})
 	before := p.FilmCheckpoint()
-	for i, mode := range []string{"800x600", "1280x1024", "1024x768", "320x200", "1280x1024", "800x600"} {
+	for i, mode := range []string{"800x600", "1280x1024", "1024x768", "320x200", "1600x1200", "400x300", "1280x1024", "800x600"} {
 		opts := configuration.Defaults()
 		opts.SimulationResolution = mode
 		opts.FloatingGeometry = i%2 == 1

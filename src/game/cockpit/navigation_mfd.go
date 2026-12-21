@@ -45,7 +45,13 @@ func (a *Assets) drawNavigationMFDs(dst []byte, d Definition, in Inputs) error {
 		if clip.Left < 0 || clip.Top < 0 || clip.Right > 319 || clip.Bottom > 199 || clip.Left >= clip.Right || clip.Top >= clip.Bottom {
 			return fmt.Errorf("navigation MFD bounds")
 		}
-		fill(dst, clip.Left, clip.Top, clip.Right-clip.Left+1, clip.Bottom-clip.Top+1, 0, clip)
+		// Retain the original text anchors while clearing the whole display.
+		bg := clip
+		if d.fullAperture {
+			bg.Right++
+			bg.Bottom++
+		}
+		fill(dst, bg.Left, bg.Top, bg.Right-bg.Left+1, bg.Bottom-bg.Top+1, 0, bg)
 		heading := "waypoints"
 		if mode == 2 {
 			heading = "primary"

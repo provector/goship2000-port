@@ -56,6 +56,14 @@ func TestCampaignSuspendSaveRestartRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if f := generatedWeather(m); f.visibility == 0 || generatedWeather(resumed) != f {
+		t.Fatal("generated outlook changed on campaign resume")
+	}
+	for i := uint64(0); i < 32; i++ {
+		if weatherRoll(resumed, i) != weatherRoll(m, i) {
+			t.Fatalf("weather schedule changed after suspension at interval %d", i)
+		}
+	}
 	if resumed.ObjectHash != m.ObjectHash || len(resumed.Draws) != 5 {
 		t.Fatal("resume regenerated objects or consumed more than operation/hour draws")
 	}

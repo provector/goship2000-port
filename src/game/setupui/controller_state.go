@@ -21,10 +21,14 @@ type controllerUI struct {
 	session              controllers.Config
 	draft                *controllers.Profile
 	draftSwap            bool
+	draftThreshold       int
+	levelForm            *tview.Form
+	exitModal            *tview.Modal
 	explicit             int32
 	snapshot             controllers.Snapshot
 	device               controllers.Device
 	connected            bool
+	attachedAxes         []float64
 	explicitAmbiguous    bool
 	chooseAfterLoss      bool
 	status               string
@@ -35,6 +39,8 @@ type controllerUI struct {
 	capture              *controllers.Capture
 	captureView          *capturePanel
 	captureID            string
+	deadline             time.Time
+	seconds              int
 	wizard               bool
 	step                 int
 	rearm                *controllers.Capture
@@ -62,6 +68,13 @@ func (u *UI) initControllers() {
 		}
 		return u.Doc.Config.Runtime.SwapYawRollAxis
 	}
+	u.helpPanel.previewHeld = map[controllers.Control]bool{}
+	u.helpPanel.threshold = func() int {
+		if c.draft != nil {
+			return (controllers.Config{AxisButtonThreshold: c.draftThreshold}).ButtonThreshold()
+		}
+		return c.session.ButtonThreshold()
+	}
 	u.helpPanel.live = func() (controllers.Profile, controllers.State, bool) {
 		if c.draft != nil && c.connected {
 			return *c.draft, c.snapshot.States[c.device.Instance], true
@@ -83,7 +96,14 @@ func (u *UI) applyControllerSnapshot(s controllers.Snapshot) {
 		c.connected = false
 		c.status = "Identical device disconnected: choose explicitly"
 	}
+	if c.connected && (!was || old != c.device.Instance) {
+		c.attachedAxes = append([]float64(nil), s.States[c.device.Instance].Axes...)
+	}
+	if !c.connected {
+		c.attachedAxes = nil
+	}
 	if was && (!c.connected || old != c.device.Instance) {
+		clear(u.helpPanel.previewHeld)
 		if c.devicePicker != nil && u.popup {
 			c.devicePicker.SetCurrentItem(0)
 		}
@@ -100,19 +120,37 @@ func (u *UI) applyControllerSnapshot(s controllers.Snapshot) {
 	if c.screen == "" && u.menu == "controls" {
 		u.row(1)
 	}
-	if c.capture != nil && c.connected {
+	if c.capture != nil && c.connected && !u.pad.opening {
 		if b, done := c.capture.Update(s.States[c.device.Instance]); done {
 			u.acceptCaptured(b)
 		} else {
 			c.captureView.SetText(tview.Escape(u.captureText()))
 		}
 	}
-	if c.rearm != nil && c.connected {
+	if c.rearm != nil && c.pending == nil && c.connected {
 		st := s.States[c.device.Instance]
 		base := c.rearm.Baseline
 		ready := true
 		for _, v := range c.rearm.Binding.Uses() {
-			ready = ready && !v.Held(st)
+			if v.Modifier != nil {
+				ready = ready && !v.Modifier.Active(st, c.session.ButtonThreshold(), true)
+				v.Modifier = nil
+			}
+			ready = ready && !v.Active(st, c.session.ButtonThreshold(), true)
+		}
+		if v := c.rearm.Binding.Control; v != nil && v.Modifier != nil {
+			for i, down := range st.Buttons {
+				ready = ready && (!down || i < len(base.Buttons) && base.Buttons[i])
+			}
+			for i, hat := range st.Hats {
+				ready = ready && (hat == 0 || i < len(base.Hats) && base.Hats[i] == hat)
+			}
+			for i, x := range st.Axes {
+				if i < len(base.Axes) {
+					d := x - base.Axes[i]
+					ready = ready && d < .12 && d > -.12
+				}
+			}
 		}
 		if c.rearm.Binding.Kind == "axis" {
 			i := c.rearm.Binding.Axis
@@ -160,7 +198,7 @@ func (u *UI) deviceChoices() {
 		c.capture = nil
 		c.rearm = nil
 		u.closePopup()
-		u.row(1)
+		u.open("controls")
 	}})
 	current := "none"
 	selected, connected, _ := controllers.Resolve(c.session, c.snapshot, c.explicit)
@@ -238,7 +276,7 @@ func (u *UI) selectDevice(d controllers.Device, id string) {
 		saved := d
 		saved.Instance = 0
 		saved.Path = ""
-		c.session.Profiles[id] = controllers.Profile{ID: id, Device: saved, AxisConvention: "native-v1", Bindings: map[string]controllers.Binding{}}
+		c.session.Profiles[id] = controllers.Profile{ID: id, Device: saved, AxisConvention: "native-v1", Deadzones: controllers.NewDeadzones(), Bindings: map[string]controllers.Binding{}}
 	}
 	c.session.Selected = id
 	c.explicit = d.Instance
@@ -251,7 +289,7 @@ func (u *UI) selectDevice(d controllers.Device, id string) {
 	}
 	c.connected = false // intentional selection is not an unplug/replacement event
 	u.applyControllerSnapshot(c.snapshot)
-	u.row(1)
+	u.open("controls")
 }
 func (u *UI) saveSession() error {
 	c := u.controllers

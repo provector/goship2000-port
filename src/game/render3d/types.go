@@ -122,11 +122,12 @@ func (s Scene) view() View {
 }
 
 type Stats struct {
-	Cells, Placements, Instances, Primitives int
-	Rejected, ArithmeticRejected             int
-	SourceMemoryFallbackPrimitives           int
-	NativeTerrainFeedbackPrimitives          int
-	Status                                   []string
+	OutsideScenery, TreeProxies, ObjectProxies int
+	Cells, Placements, Instances, Primitives   int
+	Rejected, ArithmeticRejected               int
+	SourceMemoryFallbackPrimitives             int
+	NativeTerrainFeedbackPrimitives            int
+	Status                                     []string
 }
 
 func (s *Stats) status(message string) {
@@ -139,8 +140,12 @@ func (s *Stats) status(message string) {
 }
 
 type Renderer struct {
-	Assets    *world.Bundle
-	materials *materialRegistry
+	anchored   map[*world.Placement]bool
+	atmosphere *atmosphereBuffer
+	scenery    map[*world.Geometry]sceneryTemplate
+	radii      map[*world.Cell]float64
+	Assets     *world.Bundle
+	materials  *materialRegistry
 	// Draw is serialized by the scene owner. Scratch has no simulation lifetime;
 	// it is fully reset for every draw, including resize and diagnostic requests.
 	ownerScratch, styleScratch []byte
@@ -152,7 +157,14 @@ func New(assets *world.Bundle) (*Renderer, error) {
 	if assets == nil || len(assets.Sine) != 1025 {
 		return nil, fmt.Errorf("rendering requires a prepared world bundle and 1025-word sine table")
 	}
-	return &Renderer{Assets: assets, materials: compileMaterialRegistry(assets)}, nil
+	r := &Renderer{Assets: assets, materials: compileMaterialRegistry(assets), scenery: make(map[*world.Geometry]sceneryTemplate)}
+	for _, g := range assets.Geometries {
+		if t, ok := compileScenery(g); ok {
+			r.scenery[g] = t
+		}
+	}
+	r.prepareTreeSupport()
+	return r, nil
 }
 
 // VisualState owns source-shared geometry copies and preview phase. Draw never

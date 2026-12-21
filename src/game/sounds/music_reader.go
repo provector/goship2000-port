@@ -24,6 +24,7 @@ type musicReader struct {
 	current   musicPage
 	requested musicRequest
 	misses    atomic.Uint64
+	failed    atomic.Bool
 }
 
 func newMusicReader() *musicReader {
@@ -61,6 +62,7 @@ func (r *musicReader) run() {
 				}
 			}
 			if err != nil {
+				r.failed.Store(true)
 				diagnostics.Warn("audio", "Cannot read packed music page", "page", q.number, "error", err)
 			}
 		}

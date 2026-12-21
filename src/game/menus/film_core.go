@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"gunship2000-assets/game/diagnostics"
+	"gunship2000-assets/internal/distance"
 	"io"
 	goruntime "runtime"
 
@@ -280,6 +281,7 @@ func (c *FrontEnd) beginFilmRecording(final *FinalPreflightConfiguration) {
 	p := c.Rendering
 	initial := p.FilmCheckpoint()
 	recordedRuntime := c.Runtime.Effective()
+	recordedRuntime.Distance = distance.Settings{} // Display only. Omitted from recorded launch data.
 	recordedRuntime.FloatingGeometry = false
 	recordedRuntime.SimulationResolution = "" // Physical display choice is local to the viewer.
 	launch := filmLaunch{EnemyRules: p.Initialized.EnemyRules, Final: *final, Runtime: recordedRuntime, Initial: initial}
@@ -456,6 +458,8 @@ func (c *FrontEnd) beginFilmRecording(final *FinalPreflightConfiguration) {
 		f.Header.Simulation = replay.CarrierArrivalCompatibility
 		if final.Mission.Inputs.MissionType == gamestate.MissionSimulated {
 			f.Header.Simulation = replay.CarrierArrivalAuthoredCompatibility
+		} else if p.launchRelocated {
+			f.Header.Simulation = replay.LaunchClearanceCompatibility
 		}
 	} else if c.carrierMastProfile() {
 		f.Header.Simulation = replay.CarrierMastCompatibility
@@ -520,6 +524,7 @@ func (c *FrontEnd) beginFilmRecording(final *FinalPreflightConfiguration) {
 	}
 	diagnostics.SetMission(final.Mission.World, f.Header.ID, "flight", 0)
 	diagnostics.Info("recording", "Recording started", "id", f.Header.ID)
+	c.rememberVisibility(f, filmDescription{software: p.visibility, flight: p.descriptor()})
 	c.filmDiagnostics = spool
 	p.filmRecorder = &filmRecorder{Film: f, Spool: spool, launchCheckpoint: initial, PreviousControl: filmJSON(p.filmControl()), InitialKinds: p.filmInitialKinds()}
 	p.installFilmObserver()
@@ -568,6 +573,9 @@ func (c *FrontEnd) filmBeginStep(t flight.Timing, terminal bool, command int, ha
 		}
 		q.reached = true
 		return in.Command, in.HasCommand, in.Aux, nil
+	}
+	if !terminal && !(has && command&255 <= 1) {
+		r.holdPickupStop()
 	}
 	if f := p.filmRecorder; f != nil && !f.Sealed && f.Error == "" {
 		c.filmFinishStep()
@@ -795,6 +803,11 @@ func newFilmPlayback(a *assetdata.OfficeAssets, f *replay.Film, options configur
 		return nil, e
 	}
 	p := engine.Rendering
+	// Rebuild at launch, before any recorded ticks, even after restarting
+	// the host. A foreign film cannot establish which selector produced it.
+	if final.Settings.Visibility == 1 && launch.AuthoredSource == nil && !f.Authored() && f.Header.Build != "" && f.Header.Build != "unrecorded" && f.Header.Build == filmBuildIdentity() {
+		p.setWeatherProfile(generatedWeather(final.Mission))
+	}
 	p.replayHashes = &replayHashCache{}
 	// Constructor owners are identical. Select the recorded simulation rules
 	// before any tick: historical films omit the P.3 formation/RNG visits.

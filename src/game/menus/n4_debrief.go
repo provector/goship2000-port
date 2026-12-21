@@ -374,8 +374,31 @@ func (c *FrontEnd) crewDebriefFrame() []byte {
 	}
 	drawPreflightFrame(c.Office.Assets.Missions, frame, [4]int{11, 174, 79, 10}, 1, 0)
 	c.clippedText(frame, 3, a.Text[0x5139], 36, 176, 12, [4]int{11, 174, 79, 10})
-	_ = a.Lori(frame, "CREWPRO.SCN", 2, v.Pilot.Emblem, 230, 141)
-	c.clippedText(frame, 3, v.Pilot.Squadron, 220, 182, 2, [4]int{195, 182, 122, 6})
+	const emblemX, emblemY = 230, 141
+	if err := a.Lori(frame, "CREWPRO.SCN", 2, v.Pilot.Emblem, emblemX, emblemY); err == nil {
+		for _, atlas := range a.Scenes["CREWPRO.SCN"].Lori {
+			if atlas.Key != 2 {
+				continue
+			}
+			// The medal panel has a flat fill beside and behind the emblem.
+			// Align its visible pixels and the name's actual bitmap ink.
+			left, right := emblemX+atlas.Cell[0], emblemX-1
+			for y := emblemY; y < emblemY+atlas.Cell[1]; y++ {
+				for x := emblemX; x < emblemX+atlas.Cell[0]; x++ {
+					if frame[y*320+x] != frame[y*320+emblemX-1] {
+						left, right = min(left, x), max(right, x)
+					}
+				}
+			}
+			if font := c.Menus.Fonts[3]; font != nil {
+				if l, r, ok := font.HorizontalInk([]byte(v.Pilot.Squadron)); ok {
+					x := (left + right - l - r + 1) / 2
+					c.clippedText(frame, 3, v.Pilot.Squadron, x, 182, 2, [4]int{195, 182, 122, 6})
+				}
+			}
+			break
+		}
+	}
 	assetdata.DrawBottomTooltip(frame, c.Menus.Fonts[3], a.Text[0x4ff2], 7)
 	return frame
 }

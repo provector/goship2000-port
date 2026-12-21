@@ -72,7 +72,7 @@ func TestConnectedPlayerPickupAndGPSDrop(t *testing.T) {
 	if err := RunOfficeWindow(c.Office, WindowOptions{Runtime: options, FrontEnd: c, Development: true, Width: 960, Height: 720, TickRate: 70, SmokeFrames: 2400, CaptureDirectory: filepath.Join(out, "checkpoints")}); err != nil {
 		t.Fatal(err)
 	}
-	if !c.ExitRequested || c.Screen != ScreenQuit || c.previousScreen != ScreenBriefing {
+	if !c.ExitRequested || c.Screen != ScreenQuit || c.previousScreen != ScreenOffice {
 		t.Fatal("native unsupported Flight end/quit path", c.Screen)
 	}
 	if p.ResultTargets.Records[2][32] != 0 || p.Initialized.ObjectiveAssignments[0] != 1 || p.Initialized.Stores.Ships[0].Flags&0xf8 != 0 || r.MassTerm != mass-4000 {
@@ -81,7 +81,7 @@ func TestConnectedPlayerPickupAndGPSDrop(t *testing.T) {
 	if p.Initialized.Sortie.Result == nil || p.Initialized.Sortie.Result.SourceStatus&0x81 != 0 {
 		t.Fatal("dropped/aborted pickup granted recovery")
 	}
-	if !reflect.DeepEqual(before, c.Store.State()) || c.Mission.ResultLaunch != nil {
+	if !reflect.DeepEqual(before, c.Store.State()) || (c.Mission != nil && c.Mission.ResultLaunch != nil) {
 		t.Fatal("Flight awarded career")
 	}
 	raw, _ = json.MarshalIndent(map[string]any{"checks": map[string]bool{"genuine_Flight": true, "pickup_completed": true, "assigned_actor1": true, "GPS_drop": true, "no_pickup_mass_add": true, "no_recovered_abort": true, "Flight_result_not_admitted": true, "canonical_save_unchanged": true}, "final_mass": r.MassTerm, "initial_mass": mass, "steps": r.Steps, "owner": p.Initialized.ObjectiveAssignments, "result": p.Initialized.Sortie.Result}, "", "  ")

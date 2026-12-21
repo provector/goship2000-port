@@ -148,6 +148,12 @@ func drawClippedTargetCircle(dst []byte, cx, cy, radius int, visible Rect) {
 			continue
 		}
 		for x := max(clip.Left, s.left); x < min(clip.Right+1, s.right); x++ {
+			// This conditional remap is idempotent and can be resolved
+			// independently at each physical destination during expansion.
+			if len(dst) == draftSize && dst[logicalPixels+y*320+x] != 0 {
+				dst[logicalPixels+y*320+x] = aimRemap
+				continue
+			}
 			old := dst[y*320+x]
 			if old >= 0x60 && old < 0x70 {
 				PutLogical(dst, y*320+x, old&15|0x18)

@@ -21,8 +21,8 @@ func TestCollectiveModeAndSourceOverrideDraft(t *testing.T) {
 	p.CollectiveMode = "relative"
 	c.session.Profiles[id] = p
 	u.open("controls")
-	u.Table.Select(4, 0)
-	u.activate(4)
+	u.Table.Select(5, 0)
+	u.activate(5)
 	l := u.App.GetFocus().(*tview.List)
 	if l.GetItemCount() != 3 || l.GetCurrentItem() != 1 {
 		t.Fatal("mode current selection", l.GetCurrentItem())
@@ -33,8 +33,8 @@ func TestCollectiveModeAndSourceOverrideDraft(t *testing.T) {
 		t.Fatal("session mode lost")
 	}
 	u.open("controls")
-	u.Table.Select(5, 0)
-	u.activate(5)
+	u.Table.Select(6, 0)
+	u.activate(6)
 	l = u.App.GetFocus().(*tview.List)
 	if l.GetItemCount() != 3 || l.GetCurrentItem() != 0 {
 		t.Fatal("override current None")
@@ -55,16 +55,16 @@ func TestCollectiveModeAndSourceOverrideDraft(t *testing.T) {
 		t.Fatal(e)
 	}
 	u.open("controls")
-	u.Table.Select(5, 0)
-	u.activate(5)
+	u.Table.Select(6, 0)
+	u.activate(6)
 	l = u.App.GetFocus().(*tview.List)
 	l.SetCurrentItem(0)
 	l.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, 0), func(p tview.Primitive) { u.App.SetFocus(p) })
 	if !strings.Contains(u.Help.GetText(true), "Unknown controller type") || c.session.Profiles[id].CollectiveMode != "relative_height" {
 		t.Fatal("source tooltip/default stale", u.Help.GetText(true))
 	}
-	u.openControllerEditor(false)
-	if c.table.GetRowCount() != 13 || c.table.GetCell(basicWizard, 0).Text != "<Run Wizard>" {
+	u.openControllerEditor("basic")
+	if c.table.GetRowCount() != basicSave+1 || c.table.GetCell(basicWizard, 0).Text != "<Run Wizard>" {
 		t.Fatal("source/mode still Basic")
 	}
 }

@@ -701,5 +701,6 @@ func loadCockpitAssets(reader *preparedReader, m Manifest) (*cockpit.Assets, err
 	if len(doc.Data.MapVectors["gps-fly-cursor"]) != 2 || len(doc.Data.Sprites["gps-overview-box"].Pixels) != 11*9 {
 		return nil, fmt.Errorf("GPS cursor/overview carriers missing; rebuild assets")
 	}
+	doc.Data.PrepareLongbow()
 	return &doc.Data, nil
 }

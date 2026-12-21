@@ -18,6 +18,8 @@ type helpPanel struct {
 	controls          bool
 	swapYawRoll       func() bool
 	buttonPreviewAxis string
+	threshold         func() int
+	previewHeld       map[controllers.Control]bool
 	live              func() (controllers.Profile, controllers.State, bool)
 }
 

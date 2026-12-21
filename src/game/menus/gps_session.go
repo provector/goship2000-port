@@ -200,10 +200,17 @@ func (c *FrontEnd) openGPS() error {
 		effects[slot] = navigation.OrderEffects{Kind: kind, ChangeKind: true, ResetPhase: true}
 		p.publishFollowerOrders(effects)
 	})
+	g.PlayerReturning = p.playerGPSReturning
 	p.GPS = g
 	p.publishSupportStrike()
 	p.publishGPSPanel()
+	controls := p.Flight.liveControls
+	pickup := gpsCollectivePickup{}
+	if !p.Flight.collectiveOwner.Keyboard {
+		pickup = gpsCollectivePickup{controls.Epoch, controls.Engaged, controls.HeightSliderReady, controls.HeightManualReady}
+	}
 	p.clearFlightInput()
+	p.Flight.gpsPickup = pickup
 	p.Dirty = true
 	return nil
 }
@@ -317,6 +324,7 @@ func (p *RenderingPreview) publishGPSPanel() {
 		}
 	}
 	if slot == p.Initialized.PlayerRow {
+		panel.PlayerReturning = g.PlayerReturning && r.Navigation[slot].Index() == 1
 		panel.Height = r.State.Pose.Height
 		panel.FuelSeverity, panel.FuelSeverityKnown = r.Systems.DamageMasks[0], true
 		panel.Damage[0], panel.Damage[1] = r.Systems.DamageMasks[0], r.Systems.DamageMasks[1]
@@ -387,11 +395,14 @@ func (c *FrontEnd) closeGPS() {
 		}
 		p.syncFollowerNavigation()
 	}
+	p.playerGPSReturning = p.GPS.PlayerReturning
 	p.GPS = nil
 	p.Flight.gpsNeedsRelease = false
 	p.Flight.Navigation[0].ToFlight(p.Flight.State)
 	p.publishNavigation()
+	pickup := p.Flight.gpsPickup
 	p.clearFlightInput()
+	p.Flight.gpsPickup = pickup
 	p.Dirty = true
 }
 func (c *FrontEnd) handleGPS(a Actions) error {
@@ -530,7 +541,7 @@ func (c *FrontEnd) gpsFrame() []byte {
 		return out
 	}
 	w := p.Renderer.Assets.Worlds[p.Scene.World]
-	if err := p.GPS.Draw(out, w, c.Office.Assets.Cockpit); err != nil {
+	if err := p.GPS.DrawWithSweep(out, w, c.Office.Assets.Cockpit, p.mapSweep); err != nil {
 		p.Error = fmt.Errorf("GPS: %w", err)
 	}
 	return out

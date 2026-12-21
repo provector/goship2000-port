@@ -61,7 +61,7 @@ func presentBrand(options WindowOptions, shots *windowScreenshots, gamepad *game
 		rl.BeginDrawing()
 		rl.ClearBackground(rl.Black)
 		drawBrand(view, logo, skid, elapsed)
-		drawPerformanceOverlay(meter)
+		drawPerformanceOverlay(meter, "N/A")
 		shots.startup()
 		endGameDrawing(shots.level)
 		meter.Presented()

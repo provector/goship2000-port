@@ -46,25 +46,39 @@ func overlayPhases(edges []int, extent int) []SamplePhase {
 
 func newLayout(w, h, picture int) *Layout {
 	l := &Layout{Width: w, Height: h, PictureHeight: picture, Top: (h - picture) / 2, LogicalX: make([]int, w), LogicalY: make([]int, h)}
+	// At 5:4 horizontal scaling a trailing quarter-pixel can move
+	// the only sample outside its logical column. Round edges to
+	// nearest (ties up) and use the exact inverse for reads.
+	bias := 0
+	if w == 400 {
+		bias = 80
+	}
 	for i := range l.X {
-		l.X[i] = (i*w + 319) / 320
+		l.X[i] = (i*w + 319 - bias) / 320
 	}
 	for i := range l.Y {
 		l.Y[i] = l.Top + (i*picture+199)/200
 	}
 	for i := range l.LogicalX {
-		l.LogicalX[i] = i * 320 / w
+		l.LogicalX[i] = (i*320 + bias) / w
 	}
 	for i := range l.LogicalY {
 		l.LogicalY[i] = max(0, min(199, (i-l.Top)*200/picture))
 	}
-	if w*h > 640*400 {
+	if w*h != 320*200 && w*h != 640*400 {
 		l.OverlayX = overlayPhases(l.X[:], w)
 		l.OverlayY = overlayPhases(l.Y[:], picture)
 	}
 	return l
 }
 
+// MaxHeight bounds per-row raster workspaces for every supported layout.
+const MaxHeight = 2160
+
+var small = newLayout(400, 300, 300)
+var uxga = newLayout(1600, 1200, 1200)
+var qxga43 = newLayout(1920, 1440, 1440)
+var uhd43 = newLayout(2880, 2160, 2160)
 var low = newLayout(320, 200, 200)
 var double = newLayout(640, 400, 400)
 var vga = newLayout(640, 480, 480)
@@ -74,6 +88,14 @@ var sxga = newLayout(1280, 1024, 960)
 
 func FromPixels(n int) *Layout {
 	switch n {
+	case 400 * 300:
+		return small
+	case 1920 * 1440:
+		return qxga43
+	case 2880 * 2160:
+		return uhd43
+	case 1600 * 1200:
+		return uxga
 	case 320 * 200:
 		return low
 	case 640 * 400:
@@ -91,6 +113,14 @@ func FromPixels(n int) *Layout {
 }
 func ByName(name string) *Layout {
 	switch name {
+	case "400x300":
+		return small
+	case "1920x1440":
+		return qxga43
+	case "2880x2160":
+		return uhd43
+	case "1600x1200":
+		return uxga
 	case "320x200":
 		return low
 	case "640x400":
@@ -106,6 +136,13 @@ func ByName(name string) *Layout {
 	}
 	return nil
 }
+
+// MappedPixels identifies aspect-correct targets, including those smaller than 640x400.
+func MappedPixels(n int) bool {
+	l := FromPixels(n)
+	return l != nil && l.Mapped()
+}
+
 func Resolve(name string, legacyScale int) *Layout {
 	if l := ByName(name); l != nil {
 		return l

@@ -4,6 +4,7 @@ import (
 	"gunship2000-assets/game/cockpit"
 	"gunship2000-assets/game/render3d"
 	"gunship2000-assets/game/world"
+	"gunship2000-assets/internal/rasterlayout"
 	"image"
 	"image/color"
 	"strings"
@@ -13,28 +14,35 @@ import (
 // policy. It averages the active palette's source sky pair AFTER indexed
 // reference feedback, preserving source raster, assets and gameplay hashes.
 
-func blendSkyPresentation(dst *image.RGBA, indexed, mask []byte, palette color.Palette, blocked image.Rectangle) {
-	if dst == nil || len(indexed) != len(mask) || len(palette) != 256 || len(indexed) != dst.Rect.Dx()*dst.Rect.Dy() {
+func blendSkyPresentation(dst *image.RGBA, indexed, mask []byte, palette color.Palette, blocked image.Rectangle, streaks *world.TerrainFeedback) {
+	render3d.ResolveScenePresentation(dst, indexed, mask, palette, blocked, streaks, skyPairs(palette))
+}
+
+func skyPairs(palette color.Palette) (colours [16]color.RGBA) {
+	if len(palette) != 256 {
 		return
 	}
-	width := dst.Rect.Dx()
-	var colours [16]color.RGBA
 	for lo := 0xa0; lo < 0xaf; lo++ {
 		r, g, b, _ := palette[lo].RGBA()
 		r1, g1, b1, _ := palette[lo+1].RGBA()
 		colours[lo-0xa0] = color.RGBA{byte(((r >> 8) + (r1 >> 8) + 1) / 2), byte(((g >> 8) + (g1 >> 8) + 1) / 2), byte(((b >> 8) + (b1 >> 8) + 1) / 2), 255}
 	}
-	for i, lo := range mask {
-		if lo < 0xa0 || lo >= 0xaf || (indexed[i] != lo && indexed[i] != lo+1) {
-			continue
-		}
-		x, y := i%width, i/width
-		if image.Pt(x, y).In(blocked) {
-			continue
-		}
-		dst.SetRGBA(x, y, colours[lo-0xa0])
-	}
+	return
 }
+func (c *FrontEnd) convertScene(dst *image.RGBA, indexed []byte, palette color.Palette) bool {
+	p := c.Rendering
+	if c.Screen != ScreenScene || p == nil || p.GPS != nil || !rasterlayout.MappedPixels(len(indexed)) || !strings.HasPrefix(p.Scene.World, "EURO") {
+		return false
+	}
+	return render3d.ConvertScene(dst, indexed, p.skyMask, palette, c.fieldStreaks(p), skyPairs(palette))
+}
+func (c *FrontEnd) fieldStreaks(p *RenderingPreview) *world.TerrainFeedback {
+	if !c.SimplifiedFields && p.Renderer != nil && p.Renderer.Assets != nil {
+		return p.Renderer.Assets.TerrainFeedback
+	}
+	return nil
+}
+
 func (c *FrontEnd) applySkyPresentation(dst *image.RGBA, indexed []byte) {
 	screen := c.Screen
 	if screen == ScreenQuit {
@@ -82,10 +90,6 @@ func (c *FrontEnd) applySkyPresentation(dst *image.RGBA, indexed []byte) {
 			blocked = image.Rect(l.X[bounds.Left], l.Y[bounds.Top], l.X[bounds.Right+1], l.Y[bounds.Bottom+1])
 		}
 	}
-	blendSkyPresentation(dst, indexed, mask, c.CurrentPalette(), blocked)
-	var streaks *world.TerrainFeedback
-	if !c.SimplifiedFields && p.Renderer != nil && p.Renderer.Assets != nil {
-		streaks = p.Renderer.Assets.TerrainFeedback
-	}
-	render3d.ResolveGroundPresentation(dst, indexed, mask, c.CurrentPalette(), blocked, streaks)
+	palette := c.CurrentPalette()
+	blendSkyPresentation(dst, indexed, mask, palette, blocked, c.fieldStreaks(p))
 }

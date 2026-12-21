@@ -1,13 +1,16 @@
 package cockpit
 
-import "fmt"
+import (
+	"fmt"
+	"gunship2000-assets/internal/rasterlayout"
+)
 
 // LogicalPass applies an original320x200 recipe independently to each physical
 // subpixel plane. Artwork/fonts are nearest-neighbour2x, while destination reads
 // (mask, match/remap, attitude) inspect the real640x400 world index underneath.
 // The world is never downsampled and upscaled as a completed image.
 func LogicalPass(dst []byte, scale int, draw func([]byte) error) error {
-	if len(dst) > 256000 {
+	if rasterlayout.MappedPixels(len(dst)) {
 		var scratch OverlayScratch
 		return scratch.Draw(dst, nil, scale, draw)
 	}

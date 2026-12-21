@@ -306,7 +306,16 @@ func TestSortieCommissionChoiceCommitsAtAcknowledgement(t *testing.T) {
 			if err := loaded.CommitSortie(start.ID); err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(want, loaded.State().SelectedPilot()) {
+			got := loaded.State().SelectedPilot()
+			count := uint64(1)
+			if !accepted {
+				count++
+			}
+			if got.SavesPerMission() != count {
+				t.Fatal("commission allowance", got.SavesPerMission())
+			}
+			got.MissionSaveAllowance = want.MissionSaveAllowance
+			if !reflect.DeepEqual(want, got) {
 				t.Fatal("wrong branch applied")
 			}
 		})

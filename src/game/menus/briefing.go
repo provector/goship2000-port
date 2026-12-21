@@ -13,15 +13,21 @@ import (
 // BriefingView owns presentation effects only. Its independent RNG never changes
 // the generated mission, and page switches reuse the same accepted population.
 type BriefingView struct {
-	Assets               *assetdata.MissionAssets
-	Mission              *gamestate.MissionData
-	Pilot                *gamestate.Pilot
-	scene, clean         []byte
-	effects              *rand.Rand
-	commander            commanderController
-	page                 int
-	visibilityDraw       int
-	commanderPacingPhase uint8
+	forecast weatherProfile
+	// Only supplied by briefing-based devtools demonstrations.
+	showcase                        func(climate, uint64) artisticLayer
+	forecastDemo                    string
+	combinedForecast, forecastClear bool
+	Assets                          *assetdata.MissionAssets
+	Mission                         *gamestate.MissionData
+	Pilot                           *gamestate.Pilot
+	scene, clean                    []byte
+	effects                         *rand.Rand
+	commander                       commanderController
+	page                            int
+	visibilityDraw                  int
+	intel                           intelVisibility
+	commanderPacingPhase            uint8
 }
 
 type commanderController struct {
@@ -41,6 +47,7 @@ func NewBriefingView(a *assetdata.MissionAssets, m *gamestate.MissionData, p *ga
 		return nil, fmt.Errorf("briefing requires bitmap fonts2 and3")
 	}
 	v := &BriefingView{Assets: a, Mission: m, Pilot: p, effects: rand.New(rand.NewSource(seed)), page: -1}
+	v.intel.seed = &seed
 	v.clean = append([]byte(nil), a.Images[m.StableScene+".PIC"]...)
 	if m.Inputs.MissionType == gamestate.MissionCampaign {
 		if len(a.Metadata.CampaignStatus) != 7 {
@@ -384,7 +391,20 @@ func (v *BriefingView) IntelligenceText() string {
 		}
 		result += v.template(0x352f, int(float64(c.WindDirection)*t.WindMultiplier), compass, c.WindSpeed)
 	}
-	result += v.template(0x3577, t.VisibilityPairs[(c.Flags>>8)&1][v.visibilityDraw]) + v.template(0x3597, v.template(0x3591, int(c.Temperature)))
+	// Retain the historical Intel draw for software and playback. The
+	// operational wind and temperature still describe the flyable aircraft.
+	category, draw := (c.Flags>>8)&1, v.presentVisibility()
+	if v.combinedForecast && v.forecast.visibility != 0 {
+		if v.forecastClear {
+			category = 0
+		} else {
+			category, draw = v.forecast.phrase()
+		}
+	}
+	result += v.template(0x3577, t.VisibilityPairs[category][draw]) + v.template(0x3597, v.template(0x3591, int(c.Temperature)))
+	if extra := v.outlook(); extra != "" {
+		result = strings.TrimRight(result, "\n") + "\n" + extra + "\n\n"
+	}
 	intel := m.Intelligence
 	if title := v.friendlySupportTitle(); title != "" {
 		result += v.template(0x35b3, title)
@@ -415,7 +435,58 @@ func (v *BriefingView) IntelligenceText() string {
 		}
 		result += v.template(0x36a6, intel.AirName)
 	}
-	return result
+	return result + v.armorer()
+}
+
+// P0899 calls A22916 even without enemy aircraft. DS93cc stores definition
+// ordinals. The IDs used by the weapon mounts are in SystemOrder instead.
+func (v *BriefingView) armorer() string {
+	m, a := v.Mission, v.Assets
+	if len(m.CampaignUnavailableSystems) == 0 || a.Preflight == nil {
+		return ""
+	}
+	var ships, weapons []string
+	for _, i := range m.CampaignUnavailableSystems {
+		if i >= 0 && i < len(a.Preflight.SystemOrder) {
+			if name := preflightCString(a.WeaponDefinitions[a.Preflight.SystemOrder[i]], 26); name != "" {
+				weapons = append(weapons, "%c"+name+"%c")
+			}
+		}
+	}
+	if len(weapons) == 0 {
+		return ""
+	} // A22956 tests the system count alone.
+	for _, id := range m.CampaignUnavailableAircraft {
+		if id >= 0 {
+			if name := preflightCString(a.AircraftDefinitions[id], 38); name != "" {
+				ships = append(ships, "%c"+name+"%c")
+			}
+		}
+	}
+	list := func(names []string, noun string) string {
+		if len(names) == 1 {
+			return names[0] + " " + noun
+		}
+		last := len(names) - 1
+		return strings.Join(names[:last], ", ") + " and " + names[last] + " " + noun + "s"
+	}
+	s := "The armorer reports that "
+	if c := m.Inputs.Campaign; c != nil && c.LossWord != 0 {
+		s += "due to unexpected"
+		if int16(c.LossWord) > 1 {
+			s += " heavy"
+		}
+		s += " losses, "
+	}
+	s += "additional "
+	if len(ships) > 0 {
+		s += list(ships, "helicopter") + " and "
+	}
+	s += list(weapons, "weapon system")
+	if len(ships)+len(weapons) == 1 {
+		return s + " is currently not available."
+	}
+	return s + " are currently not available."
 }
 
 // P0616..0635 prints the S-2 Support paragraph only when A270 is active;
@@ -472,7 +543,13 @@ func (v *BriefingView) paperFrame(page int, hand bool) []byte {
 	case 0:
 		v.paragraph(f, v.OrdersText(), 10, 24, 187, 191, 50, 20)
 	case 1:
-		v.paragraph(f, v.IntelligenceText(), 10, 24, 187, 191, 50, 20)
+		text := v.IntelligenceText()
+		// Reserve the hand strip. Tighten blank lines only if the bitmap
+		// advances require it. Resolve Intel just once, including its draw.
+		if v.paragraph(nil, text, 10, 24, 187, 191, 50, 20)+font.Metrics.Height > 191 {
+			text = strings.ReplaceAll(text, "\n\n", "\n")
+		}
+		v.paragraph(f, text, 10, 24, 187, 191, 50, 20)
 	case 2:
 		v.drawMap(f)
 	case 3:
@@ -635,7 +712,7 @@ func (v *BriefingView) paragraph(dst []byte, text string, left, top, width, bott
 		if x+font.Measure([]byte{b}) > left+width {
 			newline()
 		}
-		if y < bottom {
+		if dst != nil && y < bottom {
 			_ = font.DrawClipped(dst, []byte{b}, x, y, colour, 0, 0, clip)
 		}
 		x += font.Measure([]byte{b})

@@ -54,6 +54,19 @@ func (v *OutfitView) objectiveLines() []string {
 		description := ""
 		if o, ok := v.Mission.Objectives[role]; ok {
 			description = v.objectiveSummary(i, o)
+			if (o.RawKind == 1 || o.RawKind == 3) && o.Endpoint != nil && o.Endpoint.X != 0 && *o.Endpoint != o.Point && description != "" {
+				description = strings.TrimSpace(description)
+				// Raw kind 1 also owns genuine S&D. A distinct route makes this
+				// a specific intercept, with the same Destroy wording as kind 3.
+				if o.RawKind == 1 && len(t.Verbs) > 3 {
+					if target, ok := strings.CutPrefix(description, t.Verbs[1]+" "); ok {
+						description = t.Verbs[3] + " " + target
+					}
+				}
+				if !strings.HasSuffix(strings.ToLower(description), " moving") {
+					description += " moving"
+				}
+			}
 		}
 		// Source %c toggles configured15/10 colours without consuming arguments.
 		header := strings.Replace(t.Headers[i], "%c", "\x8f", 1)

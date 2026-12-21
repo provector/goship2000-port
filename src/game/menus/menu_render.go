@@ -5,10 +5,19 @@ import (
 	assetdata "gunship2000-assets/game/assets"
 	"gunship2000-assets/game/cockpit"
 	gamestate "gunship2000-assets/game/state"
+	"gunship2000-assets/internal/rasterlayout"
 	"strings"
 )
 
+func (c *FrontEnd) transitionWithoutPointer() bool {
+	return c.Screen == ScreenInterstitial || c.Screen == ScreenPaperTransition || (c.fade != nil && c.Screen != ScreenQuit)
+}
+
 func (c *FrontEnd) Frame(pointer bool) []byte {
+	// Do not composite the office pointer over non-interactive frames.
+	if c.transitionWithoutPointer() {
+		pointer = false
+	}
 	if c.Screen == ScreenReplay {
 		return c.replayFrame(pointer)
 	}
@@ -112,7 +121,11 @@ func (c *FrontEnd) frameBody() []byte {
 		frame = c.background("MEMO.PIC")
 		c.drawRecovery(frame)
 	case ScreenQuit:
-		frame = append([]byte(nil), c.quitBackground...)
+		if c.quitBackground == nil && c.previousScreen == ScreenScene && c.Rendering != nil {
+			frame = c.renderingFrame()
+		} else {
+			frame = append([]byte(nil), c.quitBackground...)
+		}
 		if c.sceneConfirmationPresented() {
 			if err := cockpit.DrawSceneConfirmationScaled(frame, c.Office.Assets.Cockpit, c.sceneEndConfirmation, func() int {
 				if len(frame) == 256000 {
@@ -123,7 +136,7 @@ func (c *FrontEnd) frameBody() []byte {
 				c.reportDiagnostic("menu", err.Error(), err)
 			}
 		} else {
-			if len(frame) > 256000 {
+			if rasterlayout.MappedPixels(len(frame)) {
 				var s cockpit.OverlayScratch
 				_ = s.DrawRect(frame, nil, 1, cockpit.Rect{Left: 90, Top: 85, Right: 229, Bottom: 104}, func(dst []byte) error { c.drawQuit(dst); return nil })
 			} else {

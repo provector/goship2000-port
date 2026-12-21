@@ -20,7 +20,7 @@ func TestAdvancedDocumentedRowsCaptureCancelAndUnrelatedSave(t *testing.T) {
 	if err := u.saveSession(); err != nil {
 		t.Fatal(err)
 	}
-	u.openControllerEditor(true)
+	u.openControllerEditor("advanced")
 	for _, id := range ids {
 		row := -1
 		for r, a := range c.actionRows {
@@ -57,5 +57,37 @@ func TestAdvancedDocumentedRowsCaptureCancelAndUnrelatedSave(t *testing.T) {
 	read, err := controllers.Load(c.doc.Path)
 	if err != nil || !reflect.DeepEqual(read.Config.Profiles[p.ID].Bindings, p.Bindings) {
 		t.Fatal("SETUP unrelated Save/reopen lost existing assignments", err)
+	}
+}
+
+func TestWindowShortcutAssignmentRows(t *testing.T) {
+	u := controllerUIForController(t)
+	u.openControllerEditor("advanced")
+	c := u.controllers
+	count := 0
+	found := 0
+	for r := 3; r < c.saveRow; r++ {
+		a, ok := c.actionRows[r]
+		if !ok || c.table.GetCell(r, 0).NotSelectable {
+			continue
+		}
+		count++
+		if a.ID != "window.graphics" && a.ID != "window.session_point" && a.ID != "window.save_mission" {
+			continue
+		}
+		found++
+		t.Logf("%s row %d selectable offset %d", a.ID, r, count)
+		if a.Keyboard != map[string]string{"window.graphics": "Alt+O", "window.session_point": "Alt+L", "window.save_mission": "Alt+K"}[a.ID] {
+			t.Fatal(a)
+		}
+		c.table.Select(r, 0)
+		u.widgetKey(tcell.KeyEnter)
+		if c.capture == nil || c.captureID != a.ID {
+			t.Fatal("capture", a)
+		}
+		u.widgetKey(tcell.KeyEscape)
+	}
+	if found != 3 {
+		t.Fatal(found)
 	}
 }

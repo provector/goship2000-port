@@ -41,7 +41,7 @@ func (a amigaAvailability) unavailable(id string) string {
 		if !a.music.valid {
 			return "Amiga music pack unavailable."
 		}
-	case "effects_edition", "speech_edition", "rotor_edition", "amiga_squad_formation_ambience":
+	case "menu_effects_edition", "sim_effects_edition", "effects_edition", "speech_edition", "rotor_edition", "amiga_squad_formation_ambience":
 		if !a.audio.valid {
 			return "Amiga audio pack unavailable."
 		}

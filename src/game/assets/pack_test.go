@@ -19,6 +19,12 @@ func TestPackedCorpus(t *testing.T) {
 		t.Fatalf("open packs: %v", err)
 	}
 	defer r.close()
+	if r.profile != LogicalPreparation34 || r.catalog.Files[packProfileName] != nil {
+		t.Fatalf("unexpected embedded recording identity %q or metadata included as a logical resource", r.profile)
+	}
+	if err := VerifyPreparedProfile(packed); err != nil {
+		t.Fatal(err)
+	}
 	counts := map[string]int{}
 	for name, item := range r.catalog.Files {
 		original, e := os.ReadFile(filepath.Join(loose, filepath.FromSlash(name)))

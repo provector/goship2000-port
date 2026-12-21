@@ -48,6 +48,12 @@ func TestCareerRelocationInterruptedPublication(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
+		// A process may exit after any copy, before publishing the new location.
+		// Its retry needs an on-disk ownership record for precisely those files.
+		receipt, err := readLocationRecord(root, pendingLocation)
+		if err != nil || !reflect.DeepEqual(receipt, loc) {
+			t.Fatal("unfinished relocation lacks recoverable receipt", err)
+		}
 		limit := 6
 		if os.Getenv("GOSHIP_CUT_PHASE") == "partial" {
 			limit = 3

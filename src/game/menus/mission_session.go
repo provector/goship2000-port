@@ -11,6 +11,7 @@ import (
 )
 
 type MissionSession struct {
+	remainingSaves     uint64 // Live budget, outside the restorable scene.
 	gps                preflightGPS
 	AuthoredSource     *gamestate.AuthoredDocument
 	Data               *gamestate.MissionData
@@ -24,6 +25,7 @@ type MissionSession struct {
 	InitialAircraftIDs []byte
 	ReadinessError     error
 	Flight             []gamestate.FlightPilot
+	playerPortrait     int // Presentation only. The canonical flight rows stay source-shaped.
 	Outfit             *OutfitView
 	Ordnance           *OrdnanceView
 	Cockpit            CockpitState
@@ -108,7 +110,8 @@ func prepareMissionSession(assets *assetdata.MissionAssets, p *gamestate.Pilot, 
 	if err != nil {
 		return nil, err
 	}
-	s := &MissionSession{Data: data, View: view, PilotID: p.ID, interstitialTicks: 35, CampaignDraft: draft}
+	view.forecast = generatedWeather(data)
+	s := &MissionSession{Data: data, View: view, PilotID: p.ID, playerPortrait: p.CareerPortrait, interstitialTicks: 35, CampaignDraft: draft}
 	s.Settings, s.SettingsError = gamestate.PreflightFromPilot(p)
 	s.ReadinessRows, s.ReadinessError = gamestate.PrepareReadinessRows(assets, data)
 	for _, r := range s.ReadinessRows {
@@ -133,6 +136,9 @@ func prepareMissionSession(assets *assetdata.MissionAssets, p *gamestate.Pilot, 
 func (c *FrontEnd) publishMission(s *MissionSession) {
 	from := c.fadeSource()
 	c.Mission = s
+	if s.View != nil {
+		s.View.intel.modern = c.ModernVisibility
+	}
 	c.Screen = ScreenInterstitial
 	c.BeginSceneFade(from)
 	c.Highlight = -1
@@ -439,6 +445,8 @@ func (c *FrontEnd) missionFrame() []byte {
 		}
 		return frame
 	case ScreenPapers:
+		s.View.combinedForecast = c.combinedForecast
+		s.View.forecastClear = s.Settings.Visibility == 0
 		return s.View.PaperFrameForHit(s.Page, hit)
 	case ScreenSettings:
 		frame := renderCockpitWithHelp(c.Office.Assets.Missions, s.Settings, s.Cockpit, hit, s.SettingsHelp)
@@ -449,9 +457,9 @@ func (c *FrontEnd) missionFrame() []byte {
 		c.drawPreflightWarning(frame, s.PreflightWarning)
 		return frame
 	case ScreenOutfit:
-		return s.Outfit.Frame()
+		return s.Outfit.frame(s.playerPortrait)
 	case ScreenOrdnance:
-		return s.Ordnance.Frame()
+		return s.Ordnance.frameForHit(s.Ordnance.Hover, s.playerPortrait)
 	}
 	return make([]byte, 64000)
 }

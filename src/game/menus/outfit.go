@@ -256,7 +256,9 @@ func (v *OutfitView) duplicateDenied(slot int) bool {
 	return false
 }
 
-func (v *OutfitView) Frame() []byte {
+func (v *OutfitView) Frame() []byte { return v.frame(0) }
+
+func (v *OutfitView) frame(playerPortrait int) []byte {
 	frame := make([]byte, 64000)
 	for i := range v.Flight {
 		var area assetdata.OfficeArea
@@ -278,6 +280,9 @@ func (v *OutfitView) Frame() []byte {
 		clip := [4]int{x + 3, y + 2, w - 6, h - 3}
 		preflightText(v.Assets, frame, 3, "CALLSIGN: "+strings.ToUpper(v.Flight[i].Callsign), x+5, y+4, 15, clip)
 		portrait := v.Flight[i].Portrait
+		if v.Flight[i].SourceIndex == 0 && playerPortrait != 0 {
+			portrait = playerPortrait
+		}
 		_ = assetdata.OfficeBlit(v.Assets.Images["PILOT.PIC"], frame, [4]int{5 + (portrait/6)*48, (portrait % 6) * 32, 37, 32}, x+3, y+11, false)
 		id := int(int8(v.Rows[i][0]))
 		_ = assetdata.OfficeBlit(v.Icons, frame, [4]int{(2*id/8)*80 + 9, (2 * id % 8) * 25, 62, 32}, x+41, y+11, false)
@@ -306,13 +311,15 @@ func (v *OutfitView) Frame() []byte {
 			line += 6
 		}
 	}
-	drawPreflightFrame(v.Assets, frame, [4]int{214, 96, 106, 31}, 0, 0)
-	drawPreflightFrame(v.Assets, frame, [4]int{214, 128, 106, 63}, 0, 1)
+	lines := v.objectiveLines()
+	extra := 6 * max(0, len(lines)-4)
+	drawPreflightFrame(v.Assets, frame, [4]int{214, 96, 106, 31 + extra}, 0, 0)
+	drawPreflightFrame(v.Assets, frame, [4]int{214, 128 + extra, 106, 63 - extra}, 0, 1)
 	drawPreflightFrame(v.Assets, frame, [4]int{225, 177, 82, 10}, 1, 0)
 	preflightText(v.Assets, frame, 3, "RETURN TO BRIEFING", 226, 179, 12, [4]int{225, 177, 82, 10})
 	objectiveLine := 99
-	for _, line := range v.objectiveLines() {
-		preflightText(v.Assets, frame, 3, line, 217, objectiveLine, 10, [4]int{217, 99, 100, 25})
+	for _, line := range lines {
+		preflightText(v.Assets, frame, 3, line, 217, objectiveLine, 10, [4]int{217, 99, 100, 25 + extra})
 		objectiveLine += 6
 	}
 	var helps []string
@@ -332,10 +339,10 @@ func (v *OutfitView) Frame() []byte {
 			helps = append(helps, fmt.Sprintf("L - Assign %s as %s section leader", name, section))
 		}
 	}
-	line := 131
+	line := 131 + extra
 	for _, text := range helps {
 		for _, wrapped := range ordnanceWrap(v.Assets.Fonts[3], text, 98) {
-			preflightText(v.Assets, frame, 3, wrapped, 218, line, 10, [4]int{214, 128, 106, 43})
+			preflightText(v.Assets, frame, 3, wrapped, 218, line, 10, [4]int{214, 128 + extra, 106, 43 - extra})
 			line += 6
 		}
 	}

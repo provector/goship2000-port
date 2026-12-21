@@ -13,28 +13,28 @@ func TestSwapUnderCollectiveDraftSaveAndCancel(t *testing.T) {
 	if !u.Doc.Config.Runtime.SwapYawRollAxis {
 		t.Fatal("new default")
 	}
-	u.openControllerEditor(false)
+	u.openControllerEditor("basic")
 	c := u.controllers
-	if c.table.GetCell(6, 0).Text != "Collective" || c.table.GetCell(7, 0).Text != "Swap Yaw/Rotor and Roll/Bank" || c.table.GetCell(7, 1).Text != "On" || c.table.GetCell(8, 0).Text != "Yaw/Rotor" {
+	if c.table.GetCell(6, 0).Text != "Collective" || c.table.GetCell(basicSwap, 0).Text != "Swap Yaw and Roll" || c.table.GetCell(basicSwap, 1).Text != "On" || c.table.GetCell(8, 0).Text != "Yaw/Rotor" {
 		t.Fatal("placement")
 	}
-	c.table.Select(7, 0)
+	c.table.Select(basicSwap, 0)
 	c.table.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, 0), func(p tview.Primitive) { u.App.SetFocus(p) })
-	if c.draftSwap || c.table.GetCell(7, 1).Text != "Off" {
+	if c.draftSwap || c.table.GetCell(basicSwap, 1).Text != "Off" {
 		t.Fatal("toggle")
 	}
 	u.finishControllerEditor(false)
 	if !u.Doc.Config.Runtime.SwapYawRollAxis {
 		t.Fatal("cancel committed")
 	}
-	u.openControllerEditor(false)
-	c.table.Select(7, 1)
+	u.openControllerEditor("basic")
+	c.table.Select(basicSwap, 1)
 	c.table.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, 0), func(p tview.Primitive) { u.App.SetFocus(p) })
 	u.finishControllerEditor(true)
 	if u.Doc.Config.Runtime.SwapYawRollAxis {
 		t.Fatal("local save lost")
 	}
-	u.openControllerEditor(false)
+	u.openControllerEditor("basic")
 	if c.draftSwap {
 		t.Fatal("session reopen")
 	}
@@ -49,7 +49,7 @@ func TestSwapUnderCollectiveDraftSaveAndCancel(t *testing.T) {
 func TestPreviewUsesSwappedChannelsWithoutChangingAssignments(t *testing.T) {
 	u := controllerUIForController(t)
 	u.Doc.Config.Runtime.SwapYawRollAxis = true // Explicit saved On remains supported; Q31 default is Off.
-	u.openControllerEditor(false)
+	u.openControllerEditor("basic")
 	c := u.controllers
 	c.draft.Bindings["flight.roll"] = controllers.Binding{Kind: "axis", Axis: 0}
 	c.draft.Bindings["flight.yaw"] = controllers.Binding{Kind: "axis", Axis: 1}

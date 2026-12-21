@@ -81,6 +81,9 @@ func TestFullMissionNewRecording(t *testing.T) {
 	c.Handle(Actions{})
 	ticks := 0
 	for i, op := range old.Operations {
+		if c.Rendering == nil {
+			t.Fatalf("input ended flight early at operation %d (%s), steps=%d DA=%d screen=%s", i, op.Kind, r.Steps, r.ElapsedDA, c.Screen)
+		}
 		if i == 2 && os.Getenv("GS2000_P4_FULL_LARGE") == "1" {
 			if e := c.openGPS(); e != nil {
 				t.Fatal(e)
@@ -197,7 +200,9 @@ func TestFullMissionNewRecording(t *testing.T) {
 			t.Fatal("recording at source input operation", i, p.filmRecorder.Error)
 		}
 	}
-	f, e := c.SealRecordedFilm()
+	// Debrief acknowledgement publishes the score into the sealed recording.
+	// A public snapshot taken here is immutable and still has the provisional score.
+	f, e := c.sealedRecording()
 	if e != nil {
 		t.Fatal(e)
 	}

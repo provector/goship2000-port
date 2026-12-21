@@ -13,6 +13,10 @@ type floatVertex [3]float64
 type floatMatrix [3][3]float64
 
 type floatWorkspace struct {
+	// Float faces are already clipped. Their two serial passes have no
+	// edge callbacks and reset every row they read. Integer/custom calls
+	// keep private stack storage for nested clipping.
+	rows               spans
 	placements         []floatPlacement
 	cell, model        []floatVertex // Cell vertices remain live while its BSP visits attached models.
 	polygon, temporary []floatVertex
@@ -61,7 +65,7 @@ func (f *frame) floatTranslation(rel world.Vertex, id string) floatVertex {
 	return transformFloat(float64(rel[0])+q[0]-c[0], float64(rel[1])+q[1]-c[1], float64(rel[2])+q[2]-c[2], f.floatView)
 }
 
-func (f *frame) floatVertices(out []floatVertex, g *world.Geometry, id string, m floatMatrix, t floatVertex) []floatVertex {
+func (f *frame) floatVertices(out []floatVertex, g *world.Geometry, id string, m floatMatrix, t floatVertex, anchored bool) []floatVertex {
 	out = out[:0]
 	if g.Generator != nil || g.EmbeddedPreparation == world.EmbeddedPlayerFlare {
 		shifts := [3]int{5, 3, 3}
@@ -80,11 +84,19 @@ func (f *frame) floatVertices(out []floatVertex, g *world.Geometry, id string, m
 		}
 		if g.Generator != nil {
 			for _, delta := range g.Generator.ClusterDeltas {
+				// Source deltas are in yaw-zero view units. Undo the
+				// half-width projection and quarter-depth scale once
+				// per sibling, leaving the crown artwork unchanged.
+				offset := floatVertex{float64(delta[0]), 0, float64(delta[1])}
+				if anchored {
+					offset = transformFloat(offset[0]*8, 0, offset[2]*4, f.floatView)
+				}
 				last := len(out) - 5
 				for i := 0; i < 5; i++ {
 					v := out[last+i]
-					v[0] += float64(delta[0])
-					v[2] += float64(delta[1])
+					v[0] += offset[0]
+					v[1] += offset[1]
+					v[2] += offset[2]
 					out = append(out, v)
 				}
 			}
@@ -212,14 +224,14 @@ func (f *frame) floatPrimitive(p world.Primitive, outline bool) {
 		}
 		radius := int(256 * float64(p.Radius) * float64(layout.Width) / (Width * v[2]))
 		if radius >= 0 && radius <= layout.X[319] {
-			if f.deck != nil {
-				f.deck.plane = constantDepth(v[2])
+			if f.deck != nil || f.haze != nil {
+				f.setDepth(constantDepth(v[2]))
 			}
 			f.rasterDisc(p, pos, radius, outline)
 		}
 		return
 	}
-	depth := [2]clipPlane{{2, 8, true}, {2, 8192, false}}
+	depth := [2]clipPlane{{2, 8, true}, {2, f.farPlane(), false}}
 	b := f.view.Bounds
 	screen := [4]clipPlane{{0, float64(b.Left), true}, {0, float64(b.Right), false}, {1, float64(b.Top), true}, {1, float64(b.Bottom), false}}
 	if p.Opcode&0x80 != 0 || outline {
@@ -238,8 +250,8 @@ func (f *frame) floatPrimitive(p world.Primitive, outline bool) {
 				continue
 			}
 			a, b = f.projectFloat(a, f.view.DepthScale), f.projectFloat(b, f.view.DepthScale)
-			if f.deck != nil {
-				f.deck.plane = projectedDepth([]floatVertex{a, b})
+			if f.deck != nil || f.haze != nil {
+				f.setDepth(projectedDepth([]floatVertex{a, b}))
 			}
 			if clipSegment(&a, &b, screen[:]) {
 				line := [2]Point{floatPixel(a), floatPixel(b)}
@@ -254,8 +266,8 @@ func (f *frame) floatPrimitive(p world.Primitive, outline bool) {
 	for i, v := range w.polygon {
 		w.polygon[i] = f.projectFloat(v, f.view.DepthScale)
 	}
-	if f.deck != nil && len(w.polygon) > 0 {
-		f.deck.plane = projectedDepth(w.polygon)
+	if (f.deck != nil || f.haze != nil) && len(w.polygon) > 0 {
+		f.setDepth(projectedDepth(w.polygon))
 	}
 	for _, plane := range screen {
 		w.clip(plane)
@@ -298,7 +310,14 @@ func (f *frame) floatPlacement(relative floatVertex, angles [3]uint16, oriented 
 }
 
 func (f *frame) floatCulled(g *world.Geometry, v floatVertex, cell, center bool) bool {
-	_, _, limit := f.thresholds()
+	_, _, sourceLimit := f.thresholds()
+	limit := int(sourceLimit)
+	if cell && f.terrain > 0 || !cell && f.objects > 0 {
+		limit = extendedExtent
+		if f.terrain <= 5 {
+			limit = 30000
+		}
+	}
 	depth := v[2] + float64(g.Extent)
 	if depth < 0 || depth >= float64(limit) {
 		return true
@@ -318,27 +337,31 @@ func floatPlaneNegative(p world.Plane, v floatVertex) bool {
 	return float64(p[0])*v[0]+float64(p[1])*v[1]+float64(p[2])*v[2]+float64(p[3]) < -0x20000
 }
 
-func (f *frame) placedItem(g *world.Geometry, origin, offset world.Vertex, angles [3]uint16, oriented bool, callback uint8, id string) (drawItem, bool) {
+func (f *frame) placedItem(g *world.Geometry, origin floatVertex, offset world.Vertex, angles [3]uint16, oriented bool, callback uint8, id string) (drawItem, bool) {
 	if f.fp == nil {
-		return f.item(g, world.Vertex{origin[0] + offset[0], origin[1] + offset[1], origin[2] + offset[2]}, angles, oriented, callback, id)
+		return f.item(g, world.Vertex{int16(origin[0]) + offset[0], int16(origin[1]) + offset[1], int16(origin[2]) + offset[2]}, angles, oriented, callback, id)
 	}
 	var relative floatVertex
 	for i := range relative {
-		relative[i] = float64(origin[i]) + float64(offset[i])
+		relative[i] = origin[i] + float64(offset[i])
 	}
 	near, outline, _ := f.thresholds()
-	if g.EmbeddedPreparation != world.EmbeddedOrdinary && math.Ldexp((math.Abs(relative[0])+math.Abs(relative[2]))*.5, -int(f.view.DepthScale)) >= float64(near) {
+	if f.objects == 0 && g.EmbeddedPreparation != world.EmbeddedOrdinary && math.Ldexp((math.Abs(relative[0])+math.Abs(relative[2]))*.5, -int(f.view.DepthScale)) >= float64(near) {
 		f.stats.Rejected++
 		return drawItem{}, false
 	}
 	placement := f.floatPlacement(relative, angles, oriented, id)
 	v := placement.translation
-	if f.floatCulled(g, v, false, false) {
+	if f.floatCulled(g, v, false, false) && (!f.improve || !f.intersects(v, modelRadius(g, f.vertexStream(g, id)))) {
 		f.stats.Rejected++
 		return drawItem{}, false
 	}
 	metric := math.Abs(v[0]) + float64(g.Extent) + v[2] - v[1]
 	index := len(f.fp.placements)
 	f.fp.placements = append(f.fp.placements, placement)
-	return drawItem{geometry: g, callback: callback, id: id, metric: int16(math.Min(32767, math.Max(-32768, metric))), outline: metric >= float64(outline), floatIndex: index}, true
+	key := int(metric)
+	if f.objects == 0 {
+		key = max(-32768, min(32767, key))
+	}
+	return drawItem{geometry: g, callback: callback, id: id, metric: key, outline: metric >= float64(outline), floatIndex: index}, true
 }

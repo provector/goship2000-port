@@ -14,14 +14,14 @@ import (
 
 // BeginOwnership reads only enough configuration to identify every writable
 // tree. Recheck after acquisition before allowing migration or initialization.
-func BeginOwnership(override, mode, assets string, rebuild bool, outputs ...string) (*os.File, error) {
+func BeginOwnership(override, mode, assets string, rebuild bool, outputs ...string) (*storeowner.Guard, error) {
 	dir, e := ResolveDirectory(override, mode)
 	if e != nil {
 		return nil, e
 	}
 	return beginOwnershipAt(dir, dir, assets, rebuild, outputs...)
 }
-func beginOwnershipAt(dir, data, assets string, rebuild bool, outputs ...string) (*os.File, error) {
+func beginOwnershipAt(dir, data, assets string, rebuild bool, outputs ...string) (*storeowner.Guard, error) {
 	inspect := func() ([]storeowner.Tree, Config, error) {
 		c := DefaultConfig()
 	loadConfig:
@@ -156,7 +156,7 @@ func beginOwnershipAt(dir, data, assets string, rebuild bool, outputs ...string)
 	return f, nil
 }
 
-func OwnOutput(path string) (*os.File, error) {
+func OwnOutput(path string) (*storeowner.Guard, error) {
 	real, e := ResolvedNewPath(path)
 	if e != nil {
 		return nil, e

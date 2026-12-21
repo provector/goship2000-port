@@ -127,19 +127,21 @@ func (s PilotStatistics) Campaigns() int32 { return s.MissionCampaignCounter / 1
 func (s PilotStatistics) PhoenixCount() int16 { return -int16(s.PhoenixCounter) }
 
 type Pilot struct {
-	Campaign       *CampaignState     `json:"campaign,omitempty"`
-	SquadronPilots []SquadronPilot    `json:"squadron_pilots,omitempty"`
-	Preflight      *PreflightSettings `json:"preflight_settings,omitempty"`
-	Statistics     *PilotStatistics   `json:"statistics"`
-	ID             string             `json:"id"`
-	Name           string             `json:"name"`
-	Squadron       string             `json:"squadron"`
-	Emblem         int                `json:"emblem"`
-	Rank           Rank               `json:"rank"`
-	Status         PilotStatus        `json:"status"`
-	MissionType    MissionType        `json:"mission_type"`
-	Theatre        Theatre            `json:"theatre"`
-	LegacyStatus   byte               `json:"legacy_status_byte,omitempty"`
+	CareerPortrait       int                `json:"career_portrait,omitempty"`
+	MissionSaveAllowance *uint64            `json:"mission_save_allowance,omitempty"`
+	Campaign             *CampaignState     `json:"campaign,omitempty"`
+	SquadronPilots       []SquadronPilot    `json:"squadron_pilots,omitempty"`
+	Preflight            *PreflightSettings `json:"preflight_settings,omitempty"`
+	Statistics           *PilotStatistics   `json:"statistics"`
+	ID                   string             `json:"id"`
+	Name                 string             `json:"name"`
+	Squadron             string             `json:"squadron"`
+	Emblem               int                `json:"emblem"`
+	Rank                 Rank               `json:"rank"`
+	Status               PilotStatus        `json:"status"`
+	MissionType          MissionType        `json:"mission_type"`
+	Theatre              Theatre            `json:"theatre"`
+	LegacyStatus         byte               `json:"legacy_status_byte,omitempty"`
 	// Opaque original state is retained, not treated as a complete save specification.
 	LegacyRaw []byte `json:"legacy_record_base64,omitempty"`
 }
@@ -246,6 +248,9 @@ func (s SaveState) Validate() error {
 		}
 		if p.Rank.Raw() < 0 || p.MissionType.Raw() < 0 || p.Theatre.Raw() < 0 || p.Emblem < 0 || p.Emblem >= 18 {
 			return fmt.Errorf("roster slot %d has unsupported rank, mission, theatre or emblem", i+1)
+		}
+		if p.CareerPortrait < 0 || p.CareerPortrait >= pilotPortraitCount {
+			return fmt.Errorf("roster slot %d has an unsupported career portrait", i+1)
 		}
 		if p.Status != StatusInactive && p.Status != StatusActive && p.Status != StatusRetired && p.Status != StatusMIA && p.Status != StatusKIA && p.Status != StatusLegacyUnknown {
 			return fmt.Errorf("roster slot %d has unknown status %q", i+1, p.Status)

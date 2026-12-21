@@ -73,9 +73,18 @@ func clamp(n, lo, hi int) int {
 	return n
 }
 func fill(dst []byte, x, y, w, h int, c byte, clip Rect) {
-	for yy := y; yy < y+h; yy++ {
-		for xx := x; xx < x+w; xx++ {
-			pixel(dst, xx, yy, c, clip)
+	left, right := max(x, 0, clip.Left), min(x+w, 320, clip.Right+1)
+	if left >= right {
+		return
+	}
+	for yy := max(y, 0, clip.Top); yy < min(y+h, 200, clip.Bottom+1); yy++ {
+		a, b := yy*320+left, yy*320+right
+		row := dst[a:b]
+		for i := range row {
+			row[i] = c
+		}
+		if covered(dst) {
+			clear(dst[logicalPixels+a : logicalPixels+b])
 		}
 	}
 }
@@ -84,11 +93,24 @@ func blit(dst []byte, img Image, sx, sy, w, h, x, y int, zeroSkip bool, clip Rec
 	if sx < 0 || sy < 0 || w < 0 || h < 0 || sx+w > img.Width || sy+h > img.Height || len(img.Pixels) != img.Width*img.Height {
 		return fmt.Errorf("HUD source rectangle outside atlas")
 	}
-	for row := 0; row < h; row++ {
-		for col := 0; col < w; col++ {
-			v := img.Pixels[(sy+row)*img.Width+sx+col]
-			if !zeroSkip || v != 0 {
-				pixel(dst, x+col, y+row, v, clip)
+	left, right := max(x, 0, clip.Left), min(x+w, 320, clip.Right+1)
+	if left >= right {
+		return nil
+	}
+	for yy := max(y, 0, clip.Top); yy < min(y+h, 200, clip.Bottom+1); yy++ {
+		start := (sy+yy-y)*img.Width + sx + left - x
+		src := img.Pixels[start : start+right-left]
+		at := yy*320 + left
+		if !zeroSkip {
+			copy(dst[at:at+len(src)], src)
+			if covered(dst) {
+				clear(dst[logicalPixels+at : logicalPixels+at+len(src)])
+			}
+			continue
+		}
+		for i, v := range src {
+			if v != 0 {
+				PutLogical(dst, at+i, v)
 			}
 		}
 	}
@@ -165,7 +187,7 @@ func (a *Assets) textWidth(s string, style uint16) (int, error) {
 func (a *Assets) Text(dst []byte, text string, x, y int, colour byte, style uint16, clip Rect) error {
 	// The original wrapper edits its argument. Native text uses a private copy
 	// so drawing cannot mutate prepared strings or authoritative mission data.
-	text = strings.SplitN(text, "\x00", 2)[0]
+	text, _, _ = strings.Cut(text, "\x00")
 	lines := strings.Split(text, "\n")
 	if style&0x100 != 0 {
 		lines = nil
@@ -255,7 +277,7 @@ func exactReplace(dst []byte, x, y, w, h int, match, to byte) {
 		for xx := x; xx < x+w; xx++ {
 			if xx >= 0 && xx < 320 && yy >= 0 && yy < 200 {
 				p := yy*320 + xx
-				if dst[p] == match {
+				if readLogical(dst, p) == match {
 					PutLogical(dst, p, to)
 				}
 			}

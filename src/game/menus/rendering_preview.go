@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"gunship2000-assets/game/diagnostics"
+	"gunship2000-assets/internal/atmosphere"
+	"gunship2000-assets/internal/distance"
 	"image/color"
 	"math"
 	"time"
@@ -23,69 +25,81 @@ import (
 const DefaultPreviewVisualRate = configuration.PreviewVisualRate
 
 type RenderingPreview struct {
-	sessionPoint                 *missionPoint
-	replayHashes                 *replayHashCache
-	targetFrame                  []byte
-	r4Mechanics                  bool // R4 caller-written avoidance and logical recall/jettison.
-	r6Mechanics                  bool // R6 launch-frozen victim ammunition ownership.
-	correctiveFlight             bool
-	enginePower                  bool
-	resilientFlight              bool
-	lowCityClearance             bool
-	obstacleClearance            bool
-	corridorNavigation           bool
-	carrierMasts                 bool
-	carrierArrival               bool
-	coordinatedRoutes            bool
-	routeAcquisitionRetry        bool
-	independentManeuvers         bool
-	carrierBerths                [5]navigation.Point
-	admitExitWaypoint            bool
-	r8Mechanics                  bool // R8 launch-frozen critical read and target revalidation.
-	r5Mechanics                  bool // R5 explicit state policies; frozen before construction.
-	fieldCorrectionsMechanics    bool // R221 launch-frozen mast/logistics interpretation.
-	threatFeedbackMechanics      bool // R231 sourcewarning lamps/audio and reviewed damage assist.
-	copilotMechanics             bool // R3 late58F2 and explicit manual/automatic defense ownership.
-	enemyBehaviorMechanics       bool // R23 all six hostile callers, cold ingress and fixed/submarine owners.
-	wingmanDamageMechanics       bool // R22 per-victim defense/full damage; chosen before launch/checkpoints.
-	stationaryEnemyMechanics     bool
-	filmRecorder                 *filmRecorder
-	filmLegacy                   bool // Strict historical O interpretation, not a save/presentation policy.
-	formationMechanics           bool
-	p4Mechanics                  bool // Launch-selected source contact/feedback interpretation.
-	p6Mechanics                  bool // Launch-selected P6 Train execution.
-	p7Mechanics                  bool // Launch-selected P7 supported feedback producers.
-	r11Mechanics                 bool // Shared dispatcher scratch provenance; frozen at launch.
-	navigationMechanics          bool // R11v5 bounded native waypoint/return paths.
-	wingmanEngagementCompression bool // R12: accepted healthy wingman release limits accelerated time.
-	waypointReleaseMechanics     bool // R11v4 heading-only kind23 release; original kind22 return.
-	routeAvoidanceMechanics      bool // R11v3 native ordered-avoidance release debounce.
-	cameraContactMechanics       bool // R11v2 source camera314c floors; frozen before camera initialization.
-	r1Mechanics                  bool // Source orders/cache/route phases selected before initialization.
-	wingmenAutonomy              bool // Frozen native policy; independent of player CP/G.
-	practiceFeedback             bool // Current output policy after verified isolated takeover only.
-	p5Mechanics                  bool // Launch-selected P5 mission-runtime interpretation.
-	filmTransaction              bool
-	filmPlayback                 *FilmPlayback
-	GPS                          *navigation.GPS
-	previousVisual               render3d.VisualState
-	visualTime                   int64
-	hostTimeFraction             float64
-	presentation                 scenePresentation
-	PaletteState                 *render3d.PaletteState
-	Renderer                     *render3d.Renderer
-	Scene                        render3d.Scene
-	Visual                       render3d.VisualState
-	Cockpit                      cockpit.Inputs
-	Palette                      color.Palette
-	Frame                        []byte
-	avionicsReference            []byte // Canonical source-sized logical display feedback; never presentation output.
-	avionicsReferenceBottom      int
-	worldFrame                   []byte // Retained world destination excludes cockpit/HUD overlay pixels.
-	worldSkyMask, skyMask        []byte // Presentation-only source sky pair/coverage planes.
-	targetBrownMask              []byte // Private full-scene target-MFD material ownership; never logical feedback.
-	collectMaterialMask          bool
-	overlayScratch               cockpit.OverlayScratch
+	forecast                      weatherProfile
+	weatherClock                  *render3d.EnvironmentState
+	mapSweep                      uint16 // Display clock only. The historical GPS register remains checkpointed.
+	launchRelocated               bool
+	showcase                      func(climate, uint64) artisticLayer
+	atmosphere                    atmosphere.Settings
+	visibility, flightDescription render3d.Visibility
+	modernLongbow                 bool
+	rightPage                     int16 // Display only. The original threat scope still owns avionics feedback.
+	modernAir                     bool
+	distance                      distance.Settings // Local presentation only, never on a canonical scene.
+	sessionPoint                  *missionPoint
+	replayHashes                  *replayHashCache
+	targetFrame                   []byte
+	r4Mechanics                   bool // R4 caller-written avoidance and logical recall/jettison.
+	r6Mechanics                   bool // R6 launch-frozen victim ammunition ownership.
+	correctiveFlight              bool
+	enginePower                   bool
+	resilientFlight               bool
+	lowCityClearance              bool
+	obstacleClearance             bool
+	corridorNavigation            bool
+	carrierMasts                  bool
+	carrierArrival                bool
+	coordinatedRoutes             bool
+	routeAcquisitionRetry         bool
+	independentManeuvers          bool
+	carrierBerths                 [5]navigation.Point
+	admitExitWaypoint             bool
+	r8Mechanics                   bool // R8 launch-frozen critical read and target revalidation.
+	r5Mechanics                   bool // R5 explicit state policies; frozen before construction.
+	fieldCorrectionsMechanics     bool // R221 launch-frozen mast/logistics interpretation.
+	threatFeedbackMechanics       bool // R231 sourcewarning lamps/audio and reviewed damage assist.
+	copilotMechanics              bool // R3 late58F2 and explicit manual/automatic defense ownership.
+	enemyBehaviorMechanics        bool // R23 all six hostile callers, cold ingress and fixed/submarine owners.
+	wingmanDamageMechanics        bool // R22 per-victim defense/full damage; chosen before launch/checkpoints.
+	stationaryEnemyMechanics      bool
+	filmRecorder                  *filmRecorder
+	filmLegacy                    bool // Strict historical O interpretation, not a save/presentation policy.
+	formationMechanics            bool
+	p4Mechanics                   bool // Launch-selected source contact/feedback interpretation.
+	p6Mechanics                   bool // Launch-selected P6 Train execution.
+	p7Mechanics                   bool // Launch-selected P7 supported feedback producers.
+	r11Mechanics                  bool // Shared dispatcher scratch provenance; frozen at launch.
+	navigationMechanics           bool // R11v5 bounded native waypoint/return paths.
+	wingmanEngagementCompression  bool // R12: accepted healthy wingman release limits accelerated time.
+	waypointReleaseMechanics      bool // R11v4 heading-only kind23 release; original kind22 return.
+	routeAvoidanceMechanics       bool // R11v3 native ordered-avoidance release debounce.
+	cameraContactMechanics        bool // R11v2 source camera314c floors; frozen before camera initialization.
+	r1Mechanics                   bool // Source orders/cache/route phases selected before initialization.
+	wingmenAutonomy               bool // Frozen native policy; independent of player CP/G.
+	practiceFeedback              bool // Current output policy after verified isolated takeover only.
+	p5Mechanics                   bool // Launch-selected P5 mission-runtime interpretation.
+	filmTransaction               bool
+	filmPlayback                  *FilmPlayback
+	GPS                           *navigation.GPS
+	playerGPSReturning            bool // Cosmetic order label retained between GPS visits.
+	previousVisual                render3d.VisualState
+	visualTime                    int64
+	hostTimeFraction              float64
+	presentation                  scenePresentation
+	PaletteState                  *render3d.PaletteState
+	Renderer                      *render3d.Renderer
+	Scene                         render3d.Scene
+	Visual                        render3d.VisualState
+	Cockpit                       cockpit.Inputs
+	Palette                       color.Palette
+	Frame                         []byte
+	avionicsReference             []byte // Canonical source-sized logical display feedback; never presentation output.
+	avionicsReferenceBottom       int
+	worldFrame                    []byte // Retained world destination excludes cockpit/HUD overlay pixels.
+	worldSkyMask, skyMask         []byte // Presentation-only source sky pair/coverage planes.
+	targetBrownMask               []byte // Private full-scene target-MFD material ownership; never logical feedback.
+	collectMaterialMask           bool
+	overlayScratch                cockpit.OverlayScratch
 
 	Stats              render3d.Stats
 	Paused             bool
@@ -213,6 +227,7 @@ func (c *FrontEnd) constructSimulation(final *FinalPreflightConfiguration) error
 	if err != nil {
 		return fmt.Errorf("mission initialization: %w", err)
 	}
+	relocated := c.launchClearanceProfile() && m.Inputs.MissionType != gamestate.MissionSimulated && initialized.ClearLaunchHangars(c.Office.Assets.World)
 	initialized.Stores.VictimWingStores = c.r6Profile()
 	initialized.Stores.VictimCriticalProficiency = c.r8Profile()
 	initialized.EnemyRules = enemyRules
@@ -222,11 +237,17 @@ func (c *FrontEnd) constructSimulation(final *FinalPreflightConfiguration) error
 		}
 	}
 	formation, modern := launchSimulationPolicy(c.simulationProfile)
-	p := &RenderingPreview{p7Mechanics: p7, p6Mechanics: p6, p5Mechanics: p5, p4Mechanics: modern, formationMechanics: formation, Renderer: renderer, Initialized: initialized, Frame: make([]byte, 64000), worldFrame: make([]byte, 64000), Rate: DefaultPreviewVisualRate, Dirty: true,
+	p := &RenderingPreview{launchRelocated: relocated, visibility: c.launchVisibility(final, switches), flightDescription: c.flightVisibility(final, switches), modernLongbow: c.ModernLongbow, rightPage: 5, modernAir: c.ModernVisibility, atmosphere: c.Atmosphere, p7Mechanics: p7, p6Mechanics: p6, p5Mechanics: p5, p4Mechanics: modern, formationMechanics: formation, Renderer: renderer, Initialized: initialized, Frame: make([]byte, 64000), worldFrame: make([]byte, 64000), Rate: DefaultPreviewVisualRate, Dirty: true,
 		MissionObjectHash: m.ObjectHash, SourceMissionWorld: m.World,
 		DiagnosticPolicy: "Source-backed launch/first-participation initialization; autonomous decisions and motion integration disabled. Native visual counter cadence and low16 mission-seed LFSR policy are explicit; unimplemented instrument producers remain raw initial state."}
+	if c.Mission != nil && c.Mission.View != nil && c.Mission.Data == final.Mission {
+		p.showcase = c.Mission.View.showcase
+	}
 	p.Scene = render3d.Scene{OwnshipID: initialized.PlayerID, World: wid, View: render3d.FullView(), GraphicsOptions: c.Office.Assets.World.GraphicsOptions, PaletteBank: render3d.EnvironmentPalette(switches),
 		Environment: &render3d.EnvironmentState{Prefix: wid[:4], Switches: switches, RNG: initialized.RandomState}}
+	if final.Settings.Visibility == 1 && c.Mission != nil && c.Mission.View != nil && c.Mission.Data == final.Mission {
+		p.setWeatherProfile(c.Mission.View.forecast)
+	}
 	p.r11Mechanics = r11
 	p.cameraContactMechanics = cameraContact
 	p.routeAvoidanceMechanics = avoidance
@@ -321,6 +342,7 @@ func (c *FrontEnd) constructSimulation(final *FinalPreflightConfiguration) error
 		}
 		p.Flight.State.CorrectedAvoidance = runtimeOptions.AvoidancePolicy == configuration.AvoidanceCorrected
 	}
+	p.distance = runtimeOptions.Distance
 	p.Scene.RenderScale = runtimeOptions.SimulationRenderScale
 	p.Scene.FloatingGeometry = runtimeOptions.FloatingGeometry
 	p.Scene.Resolution = runtimeOptions.SimulationResolution
@@ -369,17 +391,29 @@ func (c *FrontEnd) constructSimulation(final *FinalPreflightConfiguration) error
 	return nil
 }
 
-func (p *RenderingPreview) draw(a *cockpit.Assets) (err error) {
-	if !p.Dirty {
-		return p.Error
+// Both presentation backends borrow the same published scene. This never
+// advances a logical callback, changes camera ownership or steps the clock.
+func (p *RenderingPreview) panelAssets(a *cockpit.Assets, in cockpit.Inputs) *cockpit.Assets {
+	if p.modernLongbow && in.AircraftID == 1 && in.CameraMode == 0 && a.Longbow != nil {
+		return a.Longbow
 	}
-	defer func() { p.Error = err; p.Dirty = false; p.collectMaterialMask = false }()
-	p.collectMaterialMask = true
-	clear(p.targetBrownMask)
-	if err = p.commitReferenceFrame(a); err != nil {
-		return err
-	}
+	return a
+}
+
+func (p *RenderingPreview) displaySnapshot() (render3d.Scene, cockpit.Inputs, render3d.VisualState, bool) {
 	scene, in := p.presentationInputs()
+	if in.Map != nil && p.Flight != nil {
+		m := *in.Map
+		m.SweepPhase = p.mapSweep
+		in.Map = &m
+	}
+	if p.modernLongbow && in.AircraftID == 1 {
+		in.SecondaryMFD = p.rightPage
+		in.SecondaryMap = p.rightPage == 0
+		if in.Damage[0]&4 != 0 {
+			in.SecondaryMFD = -2
+		}
+	}
 	parkingFocus := ""
 	if p.Cockpit.CameraMode == 4 && p.ViewControls != nil {
 		parkingFocus = p.ViewControls.TrackedID
@@ -401,6 +435,21 @@ func (p *RenderingPreview) draw(a *cockpit.Assets) (err error) {
 			}
 		}
 	}
+	redraw := p.presentation.mode == "smooth" || nativeRotors || parkedModels || len(scene.Instances) != len(p.Scene.Instances)
+	return scene, in, visual, redraw
+}
+
+func (p *RenderingPreview) draw(a *cockpit.Assets) (err error) {
+	if !p.Dirty {
+		return p.Error
+	}
+	defer func() { p.Error = err; p.Dirty = false; p.collectMaterialMask = false }()
+	p.collectMaterialMask = true
+	clear(p.targetBrownMask)
+	if err = p.commitReferenceFrame(a); err != nil {
+		return err
+	}
+	scene, in, visual, redraw := p.displaySnapshot()
 	if len(p.worldSkyMask) == len(p.Frame) {
 		if len(p.skyMask) != len(p.Frame) {
 			p.skyMask = make([]byte, len(p.Frame))
@@ -412,26 +461,33 @@ func (p *RenderingPreview) draw(a *cockpit.Assets) (err error) {
 	if scene.Environment != nil {
 		in.HeadingPerturbation = scene.Environment.CompassShown
 	}
-	if (p.presentation.mode == "smooth" || nativeRotors || parkedModels || len(scene.Instances) != len(p.Scene.Instances)) && !p.Inspection {
+	// Keep the logical frame and its retained destination untouched. Stepped
+	// display also needs its own draw when the display policy differs.
+
+	if (redraw || p.softwareDistance().Active() || p.displayVisibility().Attenuates()) && !p.Inspection {
+		if !redraw {
+			scene = p.Scene
+			visual = p.Visual
+		}
 		copy(p.Frame, p.presentation.referenceBase)
 		if len(p.skyMask) > 0 {
 			scene.SkyMask = p.skyMask
 		}
-		p.Stats, err = p.Renderer.Draw(scene, &visual, p.Frame)
+		p.Stats, err = p.drawDisplay(scene, &visual, p.Frame)
 		if err != nil {
 			return err
 		}
 	} else {
 		copy(p.Frame, p.worldFrame)
 	}
-	if err = p.composeSceneOverlaysAt(p.Frame, in, a, scene); err != nil {
+	if err = p.composeSceneOverlaysAt(p.Frame, in, p.panelAssets(a, in), scene); err != nil {
 		return err
 	}
 	if err = p.drawPlayerShake(); err != nil {
 		return err
 	}
 	if p.PaletteState != nil {
-		p.Palette = p.PaletteState.Colours()
+		p.Palette = p.displayColours()
 	} else {
 		p.Palette, err = p.Renderer.Palette(scene, &p.Visual)
 	}
@@ -488,7 +544,7 @@ func (p *RenderingPreview) composeSceneOverlaysAt(dst []byte, in cockpit.Inputs,
 		owners = p.skyMask
 	}
 	scale := p.Scene.Scale()
-	if err := p.overlayScratch.Draw(dst, owners, scale, func(logical []byte) error { return cockpit.Compose(logical, a, in) }); err != nil {
+	if err := p.overlayScratch.ComposeMapped(dst, owners, scale, a, in); err != nil {
 		return err
 	}
 	if err := p.drawTargetView(dst, in, a, display, true); err != nil {
@@ -816,11 +872,80 @@ func (c *FrontEnd) ConfigureRenderingInspection(options RenderingInspection) err
 // populated private owners. These bits never enter a film or user preference.
 func launchSimulationPolicy(profile string) (formation, modern bool) {
 	switch profile {
-	case "", replay.CarrierArrivalCompatibility, replay.CarrierArrivalAuthoredCompatibility, replay.CarrierMastCompatibility, replay.CarrierMastAuthoredCompatibility, replay.CoordinatedRoutesCompatibility, replay.CoordinatedRoutesAuthoredCompatibility, replay.RouteAcquisitionCompatibility, replay.RouteAcquisitionAuthoredCompatibility, replay.ManeuverCompatibility, replay.ManeuverAuthoredCompatibility, replay.W31Compatibility, replay.W31AuthoredCompatibility, replay.W3Compatibility, replay.W3AuthoredCompatibility, replay.V45Compatibility, replay.V45AuthoredCompatibility, replay.U26Compatibility, replay.U26AuthoredCompatibility, replay.U25Compatibility, replay.U25AuthoredCompatibility, replay.U24Compatibility, replay.U24AuthoredCompatibility, replay.T5Compatibility, replay.T5AuthoredCompatibility, replay.R86Compatibility, replay.R86AuthoredCompatibility, replay.R83Compatibility, replay.R83AuthoredCompatibility, replay.R8Compatibility, replay.R8AuthoredCompatibility, replay.R6Compatibility, replay.R6AuthoredCompatibility, replay.R5Compatibility, replay.R5AuthoredCompatibility, replay.R4Compatibility, replay.R4AuthoredCompatibility, replay.R3Compatibility, replay.R3AuthoredCompatibility, replay.R231Compatibility, replay.R231AuthoredCompatibility, replay.R23Compatibility, replay.R23AuthoredCompatibility, replay.R221Compatibility, replay.R221AuthoredCompatibility, replay.R22Compatibility, replay.R22AuthoredCompatibility, replay.R21Compatibility, replay.R21AuthoredCompatibility, replay.R12Compatibility, replay.R12AuthoredCompatibility, replay.R11WaypointReleaseCompatibility, replay.R11WaypointReleaseAuthoredCompatibility, replay.R11AvoidanceCompatibility, replay.R11AvoidanceAuthoredCompatibility, replay.R11CameraCompatibility, replay.R11CameraAuthoredCompatibility, replay.R11Compatibility, replay.R11AuthoredCompatibility, replay.R1Compatibility, replay.R1AuthoredCompatibility, replay.P7Compatibility, replay.P7AuthoredCompatibility, replay.P6Compatibility, replay.P6AuthoredCompatibility, replay.P5Compatibility, replay.P5AuthoredCompatibility, replay.P4Compatibility, replay.P4AuthoredCompatibility:
+	case "", replay.LaunchClearanceCompatibility, replay.CarrierArrivalCompatibility, replay.CarrierArrivalAuthoredCompatibility, replay.CarrierMastCompatibility, replay.CarrierMastAuthoredCompatibility, replay.CoordinatedRoutesCompatibility, replay.CoordinatedRoutesAuthoredCompatibility, replay.RouteAcquisitionCompatibility, replay.RouteAcquisitionAuthoredCompatibility, replay.ManeuverCompatibility, replay.ManeuverAuthoredCompatibility, replay.W31Compatibility, replay.W31AuthoredCompatibility, replay.W3Compatibility, replay.W3AuthoredCompatibility, replay.V45Compatibility, replay.V45AuthoredCompatibility, replay.U26Compatibility, replay.U26AuthoredCompatibility, replay.U25Compatibility, replay.U25AuthoredCompatibility, replay.U24Compatibility, replay.U24AuthoredCompatibility, replay.T5Compatibility, replay.T5AuthoredCompatibility, replay.R86Compatibility, replay.R86AuthoredCompatibility, replay.R83Compatibility, replay.R83AuthoredCompatibility, replay.R8Compatibility, replay.R8AuthoredCompatibility, replay.R6Compatibility, replay.R6AuthoredCompatibility, replay.R5Compatibility, replay.R5AuthoredCompatibility, replay.R4Compatibility, replay.R4AuthoredCompatibility, replay.R3Compatibility, replay.R3AuthoredCompatibility, replay.R231Compatibility, replay.R231AuthoredCompatibility, replay.R23Compatibility, replay.R23AuthoredCompatibility, replay.R221Compatibility, replay.R221AuthoredCompatibility, replay.R22Compatibility, replay.R22AuthoredCompatibility, replay.R21Compatibility, replay.R21AuthoredCompatibility, replay.R12Compatibility, replay.R12AuthoredCompatibility, replay.R11WaypointReleaseCompatibility, replay.R11WaypointReleaseAuthoredCompatibility, replay.R11AvoidanceCompatibility, replay.R11AvoidanceAuthoredCompatibility, replay.R11CameraCompatibility, replay.R11CameraAuthoredCompatibility, replay.R11Compatibility, replay.R11AuthoredCompatibility, replay.R1Compatibility, replay.R1AuthoredCompatibility, replay.P7Compatibility, replay.P7AuthoredCompatibility, replay.P6Compatibility, replay.P6AuthoredCompatibility, replay.P5Compatibility, replay.P5AuthoredCompatibility, replay.P4Compatibility, replay.P4AuthoredCompatibility:
 		return true, true
 	case replay.CurrentCompatibility, replay.CurrentAuthoredCompatibility:
 		return true, false
 	default:
 		return false, false
 	}
+}
+
+func (p *RenderingPreview) softwareDistance() distance.Settings {
+	return configuration.SoftwareDistance(p.distance, p.Scene.FloatingGeometry)
+}
+func (p *RenderingPreview) displayVisibility() render3d.Visibility {
+	return p.visibilityForTerrain(p.softwareDistance().Terrain)
+}
+func (p *RenderingPreview) visibilityForTerrain(level int) render3d.Visibility {
+	// Only dense Poor may also be previewed at the original grid.
+	if level == 0 && p.atmosphere.Force != "Poor" && (p.visibility != render3d.Poor || p.atmosphere.Force != "" && p.atmosphere.Force != "Automatic") {
+		return render3d.UnknownVisibility
+	}
+	return p.effectiveVisibility()
+}
+func (p *RenderingPreview) effectiveVisibility() render3d.Visibility {
+	switch p.atmosphere.Force {
+	case "Excellent":
+		return render3d.Excellent
+	case "Good":
+		return render3d.Good
+	case "Limited":
+		return render3d.Limited
+	case "Poor":
+		return render3d.Poor
+	}
+	return p.visibility
+}
+
+func (p *RenderingPreview) drawDisplay(scene render3d.Scene, visual *render3d.VisualState, dst []byte) (render3d.Stats, error) {
+	// The historical nested sky polygons leave the ground destination
+	// intact. At the outermost map cells the previous frame's terrain can
+	// show through beyond the map. Only seed the display copy here, never
+	// the retained reference, HUD or avionics view.
+	// The inner 5x5 walk can leave a retained wedge up to two cells in.
+	const margin, far = 2 * 8192, (64 - 2) * 8192
+	if scene.FloatingGeometry && (scene.Camera.H0 < margin || scene.Camera.H0 >= far ||
+		scene.Camera.H1 < margin || scene.Camera.H1 >= far) {
+		for i := range dst {
+			dst[i] = 0xae
+		}
+	}
+	var pal color.Palette
+	visibility := p.displayVisibility()
+	if visibility.Attenuates() && p.PaletteState != nil {
+		pal = p.displayColours()
+	}
+	return p.Renderer.DrawAtmosphereWithSettings(scene, visual, dst, p.softwareDistance(), visibility, pal, p.atmosphere.Software())
+}
+
+func (p *RenderingPreview) displayColours() color.Palette {
+	return p.coloursFor(p.Scene, p.PaletteState, false)
+}
+func (p *RenderingPreview) coloursFor(scene render3d.Scene, palette *render3d.PaletteState, generated bool) color.Palette {
+	var bank string
+	switch p.atmosphere.Force {
+	case "Excellent", "Good":
+		bank = "DAY"
+	case "Limited", "Poor":
+		bank = "GREY"
+	default:
+		if generated {
+			bank = "DAY"
+			if p.forecast.reduced() {
+				bank = "GREY"
+			}
+		}
+	}
+	return p.Renderer.DisplayColours(scene, palette, bank)
 }

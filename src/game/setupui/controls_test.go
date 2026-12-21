@@ -25,22 +25,29 @@ func frame(t *testing.T, u *UI, w, h int) tcell.SimulationScreen {
 func TestWidthActionsSpaceAndSevenRows(t *testing.T) {
 	u := controllerUIForController(t)
 	c := u.controllers
-	u.openControllerEditor(false)
+	u.openControllerEditor("basic")
 	if len(controllers.Basic) != 7 || controllers.Basic[6] != "weapon.weapon" {
 		t.Fatal(controllers.Basic)
 	}
-	for _, row := range []int{2, 3, 12} {
+	for _, row := range []int{2, 3, basicSave} {
 		if c.table.GetCell(row, 0).NotSelectable || strings.TrimSpace(c.table.GetCell(row, 1).Text) != "" {
 			t.Fatal("action in wrong column", row)
 		}
 	}
-	for _, w := range []int{76, 80, 132, 76} {
+	for _, w := range []int{76, 80, 96, 128, 192, 80} {
 		s := frame(t, u, w, 24)
 		_, _, inner, _ := c.table.GetInnerRect()
-		net := inner - 2
-		a, b, d := c.table.GetCell(0, 0).MaxWidth, c.table.GetCell(0, 1).MaxWidth, c.table.GetCell(0, 2).MaxWidth
-		if a+b+d != net || abs(a*2-net) > 1 || abs(b*4-net) > 3 || abs(d*4-net) > 3 {
-			t.Fatal("column ratios", w, a, b, d, inner)
+		a, b, d, z := c.table.GetCell(0, 0).MaxWidth, c.table.GetCell(0, 1).MaxWidth, c.table.GetCell(0, 2).MaxWidth, c.table.GetCell(0, 3).MaxWidth
+		available := inner - 3
+		if a+b+d+z != available || d != (8*available+50)/100 || z != max(25, (34*available+50)/100) || b < 17 || a != (33*available+50)/100 {
+			t.Fatal("column widths", w, a, b, d, z, inner)
+		}
+		if got, want := c.table.GetCell(4, 3).Text, axisSlider(c.draft.Deadzone("flight.pitch")).text(z-axisSliderPrefix-axisSliderRightMargin); got != want {
+			t.Fatal("bar did not resize with its cell", w, got, want)
+		}
+		x, y, _, _ := c.table.GetInnerRect()
+		if row, col := c.table.CellAt(x+a+b+d+3+z-axisSliderRightMargin-1, y+4); row != 4 || col != 3 {
+			t.Fatal("slider hit area", w, row, col)
 		}
 		s.Fini()
 	}
@@ -60,7 +67,7 @@ func TestWidthActionsSpaceAndSevenRows(t *testing.T) {
 		t.Fatal("popup Space leaked to inversion")
 	}
 	for row := 9; row <= 11; row++ {
-		if c.table.GetCell(row, 2).Text != "" || !c.table.GetCell(row, 2).NotSelectable {
+		if c.table.GetCell(row, 2).Text != "" || !c.table.GetCell(row, 2).NotSelectable || c.table.GetCell(row, 3).Text != "" || !c.table.GetCell(row, 3).NotSelectable {
 			t.Fatal("invert on nonaxis")
 		}
 	}
@@ -96,7 +103,7 @@ func abs(n int) int {
 func TestAdvancedOneListScrollAndSharedAliases(t *testing.T) {
 	u := controllerUIForController(t)
 	c := u.controllers
-	u.openControllerEditor(true)
+	u.openControllerEditor("advanced")
 	if len(c.actionRows) != len(controllers.AdvancedActions())+len(controllers.AxisDirections) {
 		t.Fatal("catalogue row lost", len(c.actionRows))
 	}
@@ -173,7 +180,7 @@ func TestAdvancedOneListScrollAndSharedAliases(t *testing.T) {
 		t.Fatal("edited alias retained divergent storage")
 	}
 	u.finishControllerEditor(true)
-	u.openControllerEditor(false)
+	u.openControllerEditor("basic")
 	if b, _ := controllers.EffectiveBinding(*c.draft, "menu.selector1"); !reflect.DeepEqual(b, oldFire) {
 		t.Fatal("Basic differs from Advanced")
 	}
@@ -181,7 +188,7 @@ func TestAdvancedOneListScrollAndSharedAliases(t *testing.T) {
 func TestHatAllDirectionsNeutralSwitchUnplugAndBands(t *testing.T) {
 	u := controllerUIForController(t)
 	c := u.controllers
-	u.openControllerEditor(false)
+	u.openControllerEditor("basic")
 	positions := map[uint8][2]int{1: {43, 6}, 2: {46, 8}, 4: {43, 10}, 8: {40, 8}, 3: {45, 7}, 6: {45, 9}, 9: {41, 7}, 12: {41, 9}}
 	for dir, at := range positions {
 		ss := c.snapshot
@@ -271,7 +278,7 @@ func TestClippedBindingKeyboardAndLongDeviceTooltips(t *testing.T) {
 	if !strings.Contains(u.Help.GetText(false), p.Device.Name) {
 		t.Fatal("device name missing from help")
 	}
-	u.openControllerEditor(true)
+	u.openControllerEditor("advanced")
 	b := controllers.Binding{Kind: "pair", Negative: &controllers.Control{Kind: "button", Index: 511}, Positive: &controllers.Control{Kind: "hat", Index: 15, Direction: 12}}
 	controllers.SetBinding(c.draft, "flight.roll", b)
 	var row, selector int

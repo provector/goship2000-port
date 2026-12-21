@@ -58,11 +58,20 @@ func TestSwitchWeaponIsDiscreteSeventhStep(t *testing.T) {
 	}
 	s := neutral()
 	c := NewCapture(Basic[6], s)
-	s.Axes[0] = 1
+	s.Axes[0] = .15
 	if _, done := c.Update(s); done {
-		t.Fatal("Switch weapon accepted analog input")
+		t.Fatal("incidental movement assigned switch weapon")
 	}
+	s.Axes[0] = 1
+	c.Update(s)
+	s.Axes[0] = 0
+	if b, done := c.Update(s); !done || b.Kind != "control" || b.Control.Kind != "axis_travel" {
+		t.Fatal("axis must produce a discrete weapon assignment")
+	}
+	c = NewCapture(Basic[6], s)
 	s.Hats[0] = 9
+	c.Update(s)
+	s.Hats[0] = 0
 	b, done := c.Update(s)
 	if !done || b.Kind != "control" || b.Control.Direction != 9 {
 		t.Fatal("weapon capture")

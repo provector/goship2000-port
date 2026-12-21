@@ -59,6 +59,8 @@ func (s *SaveStore) RestoreForPilot(id, snapshotID string) error {
 	next := s.State()
 	for i, p := range next.Slots {
 		if p != nil && p.ID == id {
+			// Only the cosmetic preference follows the current pilot.
+			backed.CareerPortrait = p.CareerPortrait
 			next.Slots[i] = backed
 		}
 	}

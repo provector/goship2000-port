@@ -19,13 +19,36 @@ func TestRuntimeDefaultsAndValidation(t *testing.T) {
 	if err := d.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{`{"presentation_fps":0}`, `{"presentation_fps":144}`, `{"presentation_mode":"extrapolate"}`, `{"mouse_capture":"warp"}`, `{"collective_repeat_interval_ms":0}`, `{"command_queue_capacity":0}`} {
+	for _, field := range []string{`{"presentation_fps":0}`, `{"presentation_fps":145}`, `{"presentation_mode":"extrapolate"}`, `{"mouse_capture":"warp"}`, `{"collective_repeat_interval_ms":0}`, `{"command_queue_capacity":0}`} {
 		v := Defaults()
 		if err := json.Unmarshal([]byte(field), &v); err != nil {
 			t.Fatal(err)
 		}
 		if v.Validate() == nil {
 			t.Fatalf("accepted%s", field)
+		}
+	}
+}
+
+// RuntimeOptions accepts supported frame caps. Config owns the backend
+// restriction, including when a player switches back to software.
+func TestFrameRateRendererValidation(t *testing.T) {
+	for _, name := range Renderers() {
+		c := DefaultConfig()
+		if err := c.GPU.Select(&c.Runtime, name); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Validate(); err != nil {
+			t.Fatal(name, err)
+		}
+		for _, fps := range []int{120, 144, 240} {
+			c.Runtime.PresentationFPS = fps
+			if err := c.Runtime.Validate(); err != nil {
+				t.Fatal(name, fps, err)
+			}
+			if err := c.Validate(); (err == nil) != c.GPU.OpenGL {
+				t.Fatal(name, fps, err)
+			}
 		}
 	}
 }

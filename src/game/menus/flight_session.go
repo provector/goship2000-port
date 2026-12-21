@@ -23,7 +23,15 @@ import (
 
 // FlightRuntime owns inputs/systems around InitializedMission.PlayerFlight.
 // It has no pilot-save or mission-generator access and never updates wingman AI.
+// This eligibility survives only the paired GPS boundaries. Older recordings
+// changed the live epoch across GPS and consequently keep their original pickup.
+type gpsCollectivePickup struct {
+	epoch                             uint64
+	engaged, heightReady, manualReady bool
+}
+
 type FlightRuntime struct {
+	gpsPickup                               gpsCollectivePickup
 	effectSources                           []sounds.FlightSource
 	effectSessionStarted                    bool
 	lastEffectTerminal                      bool
@@ -278,6 +286,7 @@ func (p *RenderingPreview) resetFlightInput(pausedFocus bool) {
 	}
 	r.Axes.Clear()
 	r.collectiveOwner.Sampled = false
+	r.gpsPickup = gpsCollectivePickup{}
 	r.liveControls = flightcontrol.LiveState{}
 	r.gpsAxes.Clear()
 	r.gpsHeld = [4]bool{}
@@ -464,7 +473,17 @@ func (p *RenderingPreview) applyFlightCommand(encoded int, a *cockpit.Assets) {
 	family, _ := cockpit.Family(p.Cockpit.AircraftID)
 	d := a.Definitions[family]
 	ctrl := flightcontrol.State{Collective: s.Collective, Rotor: s.Rotor, Hover: s.Hover, LowLimit: r.LowLimit, PrimaryMFD: r.PrimaryMFD, SecondaryMFD: r.SecondaryMFD, SpeedE2: s.Forward, AvionicsDamage: r.Systems.DamageMasks[0], SecondaryMFDInstalled: d.Parameters[0x52/2] == d.Parameters[0x5e/2], SpeedHold2D06: s.CruiseSpeed, FlightStage2D08: s.FlightStage}
-	ctrl.Apply(flightcontrol.Resolve(FlightKeys[key], shift, false))
+	action := flightcontrol.Resolve(FlightKeys[key], shift, false)
+	if action == flightcontrol.SecondaryMFDNext && p.modernLongbow && p.Cockpit.AircraftID == 1 {
+		// Cycle the ordinary pages on a copy. Apache has a physical attitude
+		// indicator, so skip the alternate aircraft's negative page.
+		right := ctrl
+		right.SecondaryMFDInstalled = true
+		right.SecondaryMFD = p.rightPage
+		right.Apply(action)
+		p.rightPage = max(0, right.SecondaryMFD)
+	}
+	ctrl.Apply(action)
 	s.Collective, s.Rotor, s.Hover = ctrl.Collective, ctrl.Rotor, ctrl.Hover
 	s.CruiseSpeed, s.FlightStage = ctrl.SpeedHold2D06, ctrl.FlightStage2D08
 	r.LowLimit, r.PrimaryMFD, r.SecondaryMFD = ctrl.LowLimit, ctrl.PrimaryMFD, ctrl.SecondaryMFD
@@ -574,6 +593,17 @@ func (c *FrontEnd) advanceFlight(seconds float64) (err error) {
 		keyboardCollective := hasCommand && command&0xff <= 1
 		if p.resilientFlight {
 			was := r.collectiveOwner.Keyboard
+			if pickup := r.gpsPickup; pickup.epoch != 0 {
+				if keyboardCollective || r.collectiveOwner.Keyboard || live != nil && (live.Epoch != pickup.epoch || live.Digital[2] != ([2]bool{})) {
+					r.gpsPickup = gpsCollectivePickup{}
+				} else if live != nil && live.Bound[2] {
+					r.liveControls.Epoch = live.Epoch
+					r.liveControls.Engaged = live.Absolute && pickup.engaged
+					r.liveControls.HeightSliderReady = pickup.heightReady
+					r.liveControls.HeightManualReady = pickup.manualReady
+					r.gpsPickup = gpsCollectivePickup{}
+				}
+			}
 			resolved := r.collectiveOwner.Filter(live, keyboardCollective, r.State.Collective, &r.liveControls)
 			if live != nil {
 				live = &resolved
@@ -609,7 +639,7 @@ func (c *FrontEnd) advanceFlight(seconds float64) (err error) {
 				}
 			}
 			if r.State.Rotor != 0 && len(r.Systems.Fuel) > 0 && r.Systems.Fuel[0] > 0 &&
-				runningRotorPitch(beforeCollective) != runningRotorPitch(r.State.Collective) {
+				runningRotorPitch(beforeCollective, r.State.FlightStage) != runningRotorPitch(r.State.Collective, r.State.FlightStage) {
 				p.requestCollectiveRotor()
 			}
 		} else {
@@ -638,6 +668,9 @@ func (c *FrontEnd) advanceFlight(seconds float64) (err error) {
 		}
 		if p.Scene.Environment != nil {
 			p.Scene.Environment.StepFlight(p.Scene.GraphicsOptions, t.E0, t.Phase)
+			if p.weatherClock != nil {
+				p.weatherClock.StepFlight(p.Scene.GraphicsOptions, t.E0, t.Phase)
+			}
 		}
 		random := p.nextGameplayRandom
 		manualTargetEdges := 0
@@ -735,6 +768,9 @@ func (c *FrontEnd) advanceFlight(seconds float64) (err error) {
 			return c.finishSortieResult()
 		}
 		r.Steps++
+		// Map08a8 advances the symbol independently of engine speed. One
+		// logical flight update serves both displays, even at smooth rates.
+		p.mapSweep += navigation.MapSweepStep
 		p.recordRotorState()
 		if r.Steps%64 == 0 && c.filmIsolation == nil {
 			diagnostics.FlightProgress(r.Steps)
@@ -999,4 +1035,23 @@ func (p *RenderingPreview) selectNextStation() error {
 	p.Initialized.SelectedStation = next
 	p.Cockpit.SelectedStation = next
 	return nil
+}
+
+// Hold a matched physical stop through sub-threshold jitter. Otherwise
+// PreviousLever walks off the stop before the 512-count gesture qualifies,
+// losing the only crossing of the commanded endpoint. Resolve the logical
+// sample before capture so old films still consume their exact inputs.
+func (r *FlightRuntime) holdPickupStop() {
+	l, s := r.commandInput.Live, &r.liveControls
+	if l == nil || !l.Absolute || !l.Bound[2] || l.Digital[2] != ([2]bool{}) ||
+		r.collectiveOwner.Keyboard || r.gpsPickup.epoch != 0 || !s.KnownLever || s.Engaged ||
+		l.Epoch != s.Epoch || s.PreviousLever != s.PickupAnchor || l.Lever == s.PickupAnchor {
+		return
+	}
+	if s.PickupAnchor == 0 && r.State.Collective == 0 && l.Lever < 512 ||
+		s.PickupAnchor == 65535 && r.State.Collective == 31 && l.Lever > 65535-512 {
+		held := *l
+		held.Lever = s.PickupAnchor
+		r.commandInput.Live = &held
+	}
 }

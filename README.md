@@ -11,7 +11,79 @@
 **Requirements**: 1.5Ghz Potato CPU (Slowest tested on was AMD GX-215JJ) and 1Gb (linux)/2Gb (windows) of RAM for Legacy Mode (320x200, 10fps/60fps). Recommended 4Gb of RAM for smooth operations and large replays, and a half decent modern cpu for higher resolutions.
 
 ## Update Log
-**DIRECT DOWNLOAD (Latest Release 1.RC1-W6.0)**: [*[Windows x64](../../releases/download/1.RC1-W6.0/goship2000-prod-windows-amd64-v1.RC1-W6.0.zip)*] [*[Linux x64](../../releases/download/1.RC1-W6.0/goship2000-prod-linux-amd64-v1.RC1-W6.0.tar.gz)*] [*[Arm64](../../releases/download/1.RC1-W6.0/goship2000-prod-linux-arm64-v1.RC1-W6.0.tar.gz)*] [*[macOS-Experimental **W5.4 old**](../../releases/tag/1.RC1-W5.4-macos)*] (*Upon first run game will do a one time asset processing, it might take a moment*)
+**DIRECT DOWNLOAD (Latest Release 1.RC1-W8.7)**: [*[Windows x64](../../releases/download/1.RC1-W8.7/goship2000-prod-windows-amd64-v1.RC1-W8.7.zip)*] [*[Linux x64](../../releases/download/1.RC1-W8.7/goship2000-prod-linux-amd64-v1.RC1-W8.7.tar.gz)*] [*[Arm64](../../releases/download/1.RC1-W8.7/goship2000-prod-linux-arm64-v1.RC1-W8.7.tar.gz)*] [*[macOS-Experimental **W5.4 old**](../../releases/tag/1.RC1-W5.4-macos)*] (*Upon first run game will do a one time asset processing, it might take a moment*)
+
+### Beta Release 1.RC1-W8.7
+
+**New Features**
+
+- Added **OpenGL hardware acceleration!** Two rendering modes available, OpenGL (Legacy) for the original look and OpenGL (Enhanced) for all the new eye candy. Both original software renderers are still available.
+- Added **Dynamic Weather** in OpenGL (Enhanced). Rain, snow and fog in Europe, sandstorms in the Persian Gulf, thunderstorms and lightning in the Philippines, snowstorms and blizzards in Antarctica.
+- Added a dedicated **AH-64D Apache Longbow cockpit!** Two independently controlled MFDs, working instruments and threat display. Use [Z] and [X] to cycle through MFD modes. Special thanks to [damsonn](https://github.com/damiankadziela81) for the [cockpit artwork and layout](https://github.com/provector/goship2000-port/pull/17)! Also check out his Youtube channel for retro sims gameplay! https://www.youtube.com/@damsonn
+- Added alternative illustrated career endings for Pentagon and Fort Rucker postings.
+- Added **Custom Music Playlist**. Mix and match original PC and Amiga music for individual game events, including music previews in SETUP.
+- Added independent PC/Amiga sound effects selection for menus and simulation.
+
+**QOL Additions**
+
+- **IMPORTANT!** In-flight Save and Load functionality has been reworked. `[ALT]+[K]` to Save, `[ALT]+[L]` to Load. Both commands can be assigned separately.
+- Number of available saves per mission now depends on your pilot's career progress. Existing pilots receive credit for their previous accomplishments.
+- Added in-sim **Port Settings** menu `[CTRL]+[O]`, with separate Original, Modern and Custom Game and Graphics presets.
+- Added advanced graphics configuration menu `[CTRL]+[SHIFT]+[ALT]+[O]`. Tweak ground detail, water, atmospheric visibility, weather intensity and rain volume with live preview.
+- Added **GPS Cursor Speed** adjustment. Tap arrow keys for precise movement or hold to scroll. [#15](https://github.com/provector/goship2000-port/issues/15)
+- Added full gamepad navigation to graphical SETUP and controller configuration wizard.
+- Added **two-button combinations** for controller assignments, including modifier support for programmable handheld rear buttons.
+- Added individual axis deadzones, split analogue axes, adjustable trigger thresholds and trigger-to-button assignments.
+- Added controller binding conflict detection, assignment timeout and confirmation before discarding unsaved changes.
+- Added adjustable SETUP interface scaling, pointer speed and faster scrolling through long lists.
+- Added consistent keyboard controls to Armaments screens. `[SPACE]` or `[ENTER]` for `Selector #1`, `[BACKSPACE]` for `Selector #2`.
+- Improved F8 camera positioning for infantry units in OpenGL. 
+
+**Enhancements**
+
+- Added configurable **Terrain and Object Draw Distances**. You can now render the **ENTIRE MAP** in OpenGL!
+- Added **Modern Visibility** with gradual fading of distant scenery depending on atmospheric conditions.
+- Added Aurora effect on selected clear Antarctic nights.
+- Added weather forecasts to S-2 Intelligence reports when playing with Realistic visibility in OpenGL Enhanced mode. Weather conditions can change during flight.
+- Added enhanced ground detail for grass, fields, sand, gravel, snow, mountains, roads and airfields. Makes judging speed and altitude much easier when flying low.
+- Added **Sunlit Water** with animated waves affected by wind conditions.
+- Added Wind Cycle rendering for fields and vegetation. Original software patterns are still selectable.
+- Added 400x300 and 1600x1200 simulation resolutions. OpenGL additionally supports **1920x1440 and 2880x2160**.
+- Added optional VSync and 30/60/120/144/240 FPS limits in OpenGL.
+- Added an option to disable ground checkerboard patterns in OpenGL (Enhanced).
+- Numerous performance optimisations to world rendering, cockpit, MFDs and distant scenery. Added Level of Detail (LOD) for buildings and vegetation. In Software rendering some performance gains are ~30-50% depending on scenario. 
+- Improved OpenGL ES performance on lower powered hardware.
+- Improved controller configuration screens, assignment descriptions and button previews.
+- Added progress indicator during Amiga resource preparation.
+- Previously unused Amiga AGA music track is now exported to extras/Unused Amiga AGA Track.flac.
+- Added skippable credits screen to the introduction.
+- Improved recording resource verification times.
+- Improved Linux startup diagnostics and bundled library loading.
+- Windows now remembers explicitly selected window resolution presets. Manual window resizing is temporary. Added additional window positioning safeguards on startup.
+
+**Bug Fixes**
+
+- Fixed mountain peaks and terrain edges disappearing when banking with improved visibility enabled.
+- Fixed groups of trees shifting position when rotating the mast camera.
+- Fixed remaining ground checkerboard artefacts on European fields, mountain slopes in EUR and PER scenarios and inside canyons.
+- Fixed several OpenGL rendering issues involving helicopter windows, infantry and landed helicopters.
+- Fixed squadmates spawning inside hangars in certain missions.
+- Restored missing Armorer's Report in Campaign Intelligence briefings. You will now be informed of weapon shortages. [#14](https://github.com/provector/goship2000-port/issues/14)
+- Fixed text moving underneath the top sheet during briefing page transitions. [#16](https://github.com/provector/goship2000-port/issues/16)
+- Fixed helicopter rotor animation on the moving map freezing when flying on a constant heading.
+- Fixed GPS changing the displayed TO BASE order to FLY TO when reopening the map.
+- Fixed joystick rudder and collective response issues after returning from GPS.
+- Fixed slow collective axis movements being ignored after time compression.
+- Fixed several controller binding issues involving trigger release, shared axes, modifiers and GPS commands.
+- Fixed incorrect pilot selection when entering the Office without a previously selected pilot.
+- Fixed squadron name alignment and Armaments screen lettering and spacing. [#12](https://github.com/provector/goship2000-port/issues/12)
+- Fixed Intercept Moving objectives being incorrectly displayed in Outfit Summary. Improved handling of long objective descriptions.
+- Fixed `Selector #2` being ignored when declining a commission.
+- Fixed incorrect save allowance restoration during Phoenix recovery.
+- Fixed original PC rotor sound behaviour at minimum collective.
+- Fixed overlapping Amiga cannon bursts and weapons bay sound effects. [#5](https://github.com/provector/goship2000-port/issues/5)
+- Fixed formation sound effects after loading a saved mission.
+- Fixed repeated music preview activation when holding SPACE in SETUP.
 
 ### Beta Release 1.RC1-W6.0 
 
@@ -84,7 +156,7 @@ Bug Fixes:
 - QOL Addition: `[Alt]+[←]/[Alt]+[→]` Proper 'yaw' rotation on keyboard (no joystick needed)
 - Saves and Replays maintained in Documents or Home directories by default. 
 - Automatic Steam Game Installation detection. No setup needed. 
-- BUG Fixes: PHIL scenario map texture fix, Wingmen statistic where not always accounted for during missle defense roll (fixed)
+- BUG Fixes: PHIL scenario map texture fix, Wingmen statistics were not always accounted for during missle defense roll (fixed)
 - Fully **portable** *Mission Replays* and *Editor Missions*.
 - Full Legacy Vanilla graphics support (320x200, 10fps, integer rendering engine) and copy protection support (Set in Setup)
 
@@ -201,7 +273,12 @@ Editable missions use **`.g2m`** files and published recordings use **`.g2r`** f
 
 ## Save Feature (In-Flight)
 
-- Press `Alt+L` to open **Save Popup**, then `ENTER` to **save** or `Esc` to **cancel**. You can only **save once per mission!** *use it wisely*.
+Press `Alt+K` to open **Save Popup**, then `ENTER` to **save** or `Esc` to **cancel**. Every **WOC** starts with **0** saves, you will earn **first save** upon promotion to **W01**. From there on there are two main ways to earn extra saves: 
+
+- Everytime you **succesfully complete a campaign** you get **+1** per mission save.
+- Each time you **reject a promotion to commissioned officer** you'll get **+1** per mission save.
+  
+*I hope those additions will give more reasons to resist first flight promotion and complete more campaign ;)*
 <p align="left">
   <img src="docs/screenshots/SavePopup.png"
        alt="Save"
@@ -240,6 +317,56 @@ For the old preflight ritual, enable **PORT SETTINGS → Legacy Copy Protection*
 ![Preflight radio and squadron insignia with Signal Locked](docs/screenshots/LegacyCopyProtection.png)
 
 This is an optional recreation of the original interaction, not an ownership check. It does not replace the requirement to obtain the original game legitimately.
+
+## Enhanced Weather System (OpenGL Only)
+
+The following probabilities apply to generated missions with
+**Realistic** visibility, **Automatic** weather selection and
+**Enhanced** or **Combined** OpenGL weather settings (Setup util or `Ctrl+O` in sim for port settings).
+
+| Visibility | Europe | Persian Gulf | Philippines | Antarctica |
+|---|---:|---:|---:|---:|
+| Excellent | 25% | 45% | 20% | 15% |
+| Good | 35% | 30% | 35% | 35% |
+| Limited | 25% | 17% | 28% | 30% |
+| Poor | 15% | 8% | 17% | 20% |
+| **Excellent + Good** | **60%** | **75%** | **55%** | **50%** |
+| **Limited + Poor** | **40%** | **25%** | **45%** | **50%** |
+
+Each generated mission receives a weather profile appropriate
+to its theatre, visibility, temperature and wind conditions.
+
+The following percentages represent the probability of receiving
+a particular weather forecast when generating a mission.
+
+| Weather | Europe | Persian Gulf | Philippines | Antarctica |
+|---|---:|---:|---:|---:|
+| Excellent / Good without precipitation | 60% | 75% | 55% | 50% |
+| Reduced visibility only | — | 16% | — | 5% |
+| Rain | 23% | — | 24% | — |
+| Thunderstorm | — | — | 13% | — |
+| Snow | 9% | — | — | 30% |
+| Blizzard | — | — | — | 15% |
+| Ground fog | 8% | 4% | 3% | — |
+| Ground fog with rain | — | — | 5% | — |
+| Sandstorm | — | 5% | — | — |
+
+
+Additional weather behaviour:
+
+- Rain, thunderstorms, snow, blizzards and sandstorms may develop
+  and subside during a mission.
+- Ground fog persists throughout the mission and becomes less
+  pronounced with altitude.
+- Philippine thunderstorms may produce occasional lightning.
+- Persian Gulf sandstorms require Poor visibility and winds of
+  at least 30 km/h.
+- Antarctic auroras have a separate **25% probability** of
+  appearing during eligible nighttime missions with Excellent
+  or Good visibility.
+- Rain/Snow/Sandstorm particles direction is strongly corelated to the wind direction. 
+- The original weather system remains available through the
+Original weather setting. 
 
 ## Building from source
 

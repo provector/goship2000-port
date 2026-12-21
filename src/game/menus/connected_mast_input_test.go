@@ -65,10 +65,60 @@ func TestConnectedMastInput(t *testing.T) {
 		t.Fatalf("physical F2/reentry not retained: mode%d camera%d scale%d", p.ViewControls.Mode, p.Cockpit.CameraMode, p.Scene.Scale())
 	}
 	if p.Flight.Avionics.Target == 0 {
-		t.Fatal("physical Return did not acquire a naturally available contact; no target override permitted")
+		t.Fatal("physical Backspace did not acquire a naturally available contact; no target override permitted")
 	}
 	if p.GPS != nil || c.sceneConfirmationPresented() {
 		t.Fatal("probe left a modal open")
 	}
 	fmt.Printf("L2 native Longbow mast: scale%d target%d retained; revision%d unchanged; mission%s\n", scale, p.Flight.Avionics.Target, before, missionHash)
+}
+
+// Exercise the same R12 contact bank and logical boundaries without a window.
+// A natural automatic lock is possible. Only Selector 2 advances the manual search.
+func TestMastTargetSelector(t *testing.T) {
+	c := mastFixture(t, 1, "land")
+	jFinishFade(t, c)
+	defer c.AbandonFilmRecording()
+	var fire flightCommandInput
+	fire.SampleAt(0, Actions{Enter: true, Selector1: true})
+	fire.NextAt(0)
+	if len(fire.TakeAux()) != 0 {
+		t.Fatal("Enter produced a target command")
+	}
+	var before uint16
+	for i := range 175 {
+		var a Actions
+		switch i {
+		case 5:
+			a.ViewKey = 2
+		case 15:
+			a.Enter = true
+			a.Selector1 = true
+		case 80:
+			a.Backspace = true
+			a.Selector2 = true
+		}
+		if err := c.Handle(a); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.AdvanceRendering(.10); err != nil {
+			t.Fatal(err)
+		}
+		p := c.Rendering
+		if i == 79 {
+			before = p.Flight.Avionics.Target
+			if p.Cockpit.CameraMode != 7 {
+				t.Fatal("mast not active")
+			}
+		}
+		if i == 82 {
+			t.Log("manual selection", before, p.Flight.Avionics.Target)
+			if p.Flight.Avionics.Target == before {
+				t.Fatal("manual selector ignored")
+			}
+		}
+	}
+	if c.Rendering.Flight.Avionics.Target == 0 {
+		t.Fatal("target selector did not acquire")
+	}
 }

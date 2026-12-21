@@ -45,6 +45,7 @@ type InitializationDraw struct {
 }
 
 type InitializedMission struct {
+	launchParking   [5]launchBerth
 	SafeGameplay    bool                        `json:",omitempty"` // R5 launch policy; absent/false keeps historical initialization.
 	SubmarineModels map[int]*world.MutableModel `json:",omitempty"` // R23 per-actor source mutable model, absent historically.
 	EnemyRules      *EnemyRules                 `json:",omitempty"`

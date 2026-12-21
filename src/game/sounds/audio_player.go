@@ -92,6 +92,8 @@ type rotorPlayback interface {
 // Its callback never synthesizes or performs helper I/O; render FPS never
 // advances musical time or the source driver's state.
 type AudioPlayer struct {
+	rain                                      rainBed
+	rainPreview                               bool
 	fx                                        *amigaEffects
 	amigaRotor                                *amigaRotor
 	rotorDrive                                rotorDrive
@@ -152,7 +154,7 @@ func NewAudioPlayer(assets *assetdata.AudioAssets, prefs AudioPreferences) (*Aud
 	}
 	var amiga *amigaMusic
 	requested := availableEditions(prefs.Editions, true, true, true, true)
-	if requested.Music == configuration.EditionAmiga {
+	if requested.MusicSelection() != configuration.EditionPC {
 		var err error
 		amiga, err = openAmigaMusic(assets.AmigaMusicPath)
 		if err != nil {
@@ -162,13 +164,14 @@ func NewAudioPlayer(assets *assetdata.AudioAssets, prefs AudioPreferences) (*Aud
 	var speech *amigaSpeech
 	var rotor *amigaRotor
 	var fx *amigaEffects
-	if requested.Speech == configuration.EditionAmiga || requested.Rotor == configuration.EditionAmiga || requested.Effects == configuration.EditionAmiga || prefs.FormationAmbience {
+	ordinaryFX := requested.Effects == configuration.EditionAmiga || requested.MenuSource() == configuration.EditionAmiga
+	if requested.Speech == configuration.EditionAmiga || requested.Rotor == configuration.EditionAmiga || ordinaryFX || prefs.FormationAmbience {
 		bank, err := amigaaudio.Read(assets.AmigaAudioPath)
 		if err != nil {
 			diagnostics.Warn("audio", "Amiga source audio unavailable; using available PC audio", "error", err)
 		} else {
-			if requested.Effects == configuration.EditionAmiga || prefs.FormationAmbience {
-				fx, err = newAmigaEffects(bank, requested.Effects == configuration.EditionAmiga)
+			if ordinaryFX || prefs.FormationAmbience {
+				fx, err = newAmigaEffects(bank, ordinaryFX)
 				if err != nil {
 					diagnostics.Warn("audio", "Amiga effects unavailable; using PC effects", "error", err)
 				}
@@ -292,11 +295,15 @@ func (p *AudioPlayer) startMusic(owner string) {
 		if p.prefs.MusicMode == MusicAll {
 			p.intro = p.assets.Clips["office_intro"]
 			p.loop = p.assets.Clips["office_loop"]
-			if route := ownerMusicRoute(owner); p.amiga != nil && route.outcome == mappedResource {
+			if route := ownerMusicRoute(owner); p.useAmigaMusic(configuration.OfficeMusic) && route.outcome == mappedResource {
 				p.amiga.start(route.song, true, false)
 			}
 		}
 	}
+}
+
+func (p *AudioPlayer) useAmigaMusic(event uint16) bool {
+	return p.amiga != nil && !p.amiga.failed.Load() && p.prefs.Editions.MusicSource(event) == configuration.EditionAmiga
 }
 
 func (p *AudioPlayer) PlayCue(event uint16) {
@@ -322,9 +329,10 @@ func (p *AudioPlayer) PlayCue(event uint16) {
 			p.musicFrames = 0
 			p.musicStarted = p.now()
 			if p.amiga != nil {
+				p.amiga.stop()
 				route := gs4MusicRoute(event)
-				if route.outcome == mappedResource {
-					p.amiga.start(route.song, p.intro != nil && p.intro.LoopEndFrame > p.intro.LoopStartFrame, p.loop != nil)
+				if p.useAmigaMusic(event) && route.outcome == mappedResource {
+					p.amiga.start(route.song, p.intro != nil && p.intro.LoopEndFrame > p.intro.LoopStartFrame, p.loop != nil && p.useAmigaMusic(configuration.OfficeMusic))
 				}
 			}
 			return
@@ -521,6 +529,7 @@ func (p *AudioPlayer) Sync(owner string, events []uint16, exiting bool) {
 func (p *AudioPlayer) StopEffects() {
 	p.mu.Lock()
 	p.fx.reset()
+	p.rain = rainBed{}
 	p.wingmanClip = nil
 	defer p.mu.Unlock()
 	p.combatFallback = false
@@ -537,6 +546,7 @@ func (p *AudioPlayer) Stop() {
 	reader := p.music
 	p.music = nil
 	p.closed = true
+	p.rain = rainBed{}
 	p.fx = nil
 	p.speech = nil
 	p.amigaRotor = nil
@@ -700,6 +710,18 @@ func (p *AudioPlayer) render(data []float32, frames, channels int) {
 		if p.intro != nil && p.musicOwner == "debrief" && p.intro.LoopEndFrame > p.intro.LoopStartFrame && position >= p.intro.LoopEndFrame {
 			position = p.intro.LoopStartFrame + (position-p.intro.LoopStartFrame)%(p.intro.LoopEndFrame-p.intro.LoopStartFrame)
 		}
+		// A one-shot debrief can finish in a different edition's Office loop.
+		if p.musicOwner == "debrief" && p.amiga != nil && p.loop != nil {
+			if p.amiga.playing() && p.amiga.finished {
+				p.amiga.stop()
+				p.intro = nil
+				p.musicFrames, position, introFrames = 0, 0, 0
+			} else if !p.amiga.playing() && position == introFrames && p.useAmigaMusic(configuration.OfficeMusic) {
+				p.amiga.start(0, true, false)
+				p.amiga.frame = p.amiga.bounds[0].LoopStartFrame
+				p.amiga.wrapped = true
+			}
+		}
 		var left, right float64
 		playingAmiga := p.amiga != nil && p.amiga.playing()
 		if playingAmiga {
@@ -727,6 +749,12 @@ func (p *AudioPlayer) render(data []float32, frames, channels int) {
 			p.wingmanFrame++
 			if p.wingmanFrame == len(p.wingmanClip.Samples) {
 				p.wingmanClip = nil
+			}
+		}
+		if p.rain.active() && (!p.effectsPaused || p.rainPreview) {
+			wash := p.rain.sample()
+			if p.effectsEnabled {
+				effect += wash
 			}
 		}
 		digital := p.gs2DigitalSample()
